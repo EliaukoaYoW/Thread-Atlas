@@ -1,9 +1,9 @@
 // Also supports migration from the optional legacy hook.
-import { backgroundMode } from './plugins/thread-timeline/background-mode.mjs';
+import { backgroundMode } from './plugins/timeline/background-mode.mjs';
 import { execFileSync,spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { join, isAbsolute, basename, dirname } from 'node:path';
-import { findCodex } from './plugins/thread-timeline/codex-cli.mjs';
+import { findCodex } from './plugins/timeline/codex-cli.mjs';
 import { mkdir, writeFile, rename, readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 const mode=process.argv[2];
@@ -14,7 +14,7 @@ const server=list.find(m=>m.name==='timeline');
 const dir=server?.transport?.env?.PLUGIN_DATA;
 const entry=server?.transport?.args?.[0];
 if (!dir || !isAbsolute(dir) || !entry || !isAbsolute(entry) || basename(entry)!=='server.mjs' ||
-    basename(dirname(dirname(entry)))!=='thread-timeline' || basename(join(entry,'../../../..'))!=='cache')
+    basename(dirname(dirname(entry)))!=='timeline' || basename(join(entry,'../../../..'))!=='cache')
   throw Error('未找到本地市场中的对话时间线。');
 const file=join(dir,'background.json');
 const proc=spawn(cli,['app-server','--listen','stdio://'],{stdio:['pipe','pipe','ignore'],timeout:25000});

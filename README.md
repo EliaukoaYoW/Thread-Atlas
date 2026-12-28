@@ -1,35 +1,73 @@
-# Thread Atlas · 对话时间线
+<p align="center">
+  <img src="docs/images/thread-atlas.svg" alt="Thread Atlas — A conversation timeline for Codex" width="100%">
+</p>
+<p align="center">
+  <a href="https://github.com/EliaukoaYoW/Thread-Atlas/archive/refs/heads/main.zip"><strong>Download ZIP</strong></a> &nbsp; · &nbsp;
+  <a href="#quick-start">Quick start</a> &nbsp; · &nbsp;
+  <a href="#screenshots">Screenshots</a> &nbsp; · &nbsp;
+  <a href="PRIVACY.md#english">Privacy</a> &nbsp; · &nbsp;
+  <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-[下载安装包](https://github.com/EliaukoaYoW/Thread-Atlas/archive/refs/heads/main.zip) · [English](README.en.md) · [安装与更新](docs/INSTALL.md) · [隐私、权限与额度](PRIVACY.md)
+**Thread Atlas** groups related turns in a Codex conversation into a searchable timeline. Pick up a project days later and see what you tried, why you changed course, and which results you verified.
 
-在 Codex 的长对话里，找回当时做决定的理由。
+<picture>
+  <source media="(max-width: 640px)" srcset="docs/images/decision-mobile.svg">
+  <img src="docs/images/decision.svg" width="100%" alt="Three turns about slow search become one decision. A composite index keeps new posts visible and reduces P95 latency from 1.2 seconds to 420 milliseconds.">
+</picture>
 
-几天前，团队试过给搜索加缓存。今天又有人问，为什么最后用了联合索引？打开时间线，一张卡片就能看到原查询缺少索引、缓存让新内容延迟出现、最终选择联合索引，还有实测的 P95 从 1.2 秒降到 420 毫秒。想核实细节，点轮次就能回看当时的讨论。
+<p align="center"><sub>Example decision, translated into English. The sidebar and summaries are primarily in Chinese.</sub></p>
 
-## 先看效果
+## Quick start
 
-| 看懂一次决策 | 回到具体轮次 |
-| :--- | :--- |
-| <img src="docs/images/overview.png" width="380" alt="会话概览与搜索接口优化的原因、选择理由、方案演进和验证结果"> | <img src="docs/images/history.png" width="361" alt="搜索第 4 轮旧版解析库，查看十轮修订中的原始位置"> |
-| 一起查看已采用的方案、放弃的选项和没验证的部分。 | 输入 `#4 旧版解析库`，在同一问题的十轮修订中找到第 4 轮。 |
+**Plugin ID** &nbsp; `timeline@thread-atlas`
 
-截图使用示例数据。还可以查看[多主题概览](docs/images/topics.png)和[后台设置](docs/images/settings.png)。界面与自动摘要以中文为主。
+1. [Download the ZIP](https://github.com/EliaukoaYoW/Thread-Atlas/archive/refs/heads/main.zip) and extract the entire folder.
+2. Double-click **Install.command**. For local summaries only, run `sh Install.command --local-only` from the extracted folder instead.
+3. In a local Codex chat, open a side tab and select **对话时间线** (Timeline).
 
-## 第一次使用
+New installs use your ChatGPT allowance to summarize selected excerpts while the panel is visible and the chat is idle. No separate API key is needed. [What gets sent?](PRIVACY.md#english)
 
-在 Thread Atlas 市场中，插件的安装标识为 `thread-timeline@thread-atlas`。
+<details>
+<summary><strong>Install from the command line</strong></summary>
 
-1. [下载 ZIP](https://github.com/EliaukoaYoW/Thread-Atlas/archive/refs/heads/main.zip) 并完整解压。macOS 用户双击 **Install.command**。已安装 Node.js 20.3 或更新版本时，也可以在解压目录运行 `node install.mjs`。
-2. 等待终端显示「已安装并启用」。在本地会话右侧新建标签页，选择 **对话时间线**。也可在输入框用 `@` 选择插件，发送「打开当前会话的对话时间线」。
-3. 先看概览。点击主题可筛出散落在不同轮次的相关问题。展开卡片能逐轮查看方案变化。按 `/` 搜索，按 Esc 清空查询并回到原来的阅读位置。
+Run these commands from the extracted folder with Node.js 20.3+ and a plugin-capable Codex CLI on your PATH. Keep the folder in place when using this method.
 
-**全新安装默认开启后台摘要。** 面板可见、对话空闲时，插件会用当前 ChatGPT 登录把选中的问答摘录交给模型整理，消耗账号额度。无需另配 API Key。如果只想在本机归纳，首次安装时直接运行 `node install.mjs --local-only`，或在打开面板前用 `node background.mjs disable` 关闭。请先阅读[数据和用量说明](PRIVACY.md)。
+```sh
+codex plugin marketplace add "$PWD"
+codex plugin add timeline@thread-atlas
+```
 
-## 适用范围
+Use one installation method per profile. If you used the installer before, run it again for updates.
 
-- 需要支持本地插件和会话侧栏的 Codex 桌面客户端，以及可读取的本地会话记录。浏览器中的云端聊天无法直接使用。
-- 已在 macOS 上验证。安装器可查找桌面版自带的 Node 和 Codex CLI。非标准安装路径可[显式指定](docs/INSTALL.md)。其他系统的桌面集成尚未验证。
-- 主对话自动滚动仅支持 macOS，可能需要辅助功能权限。消息未加载或无法唯一匹配时，可复制定位词手动查找。
-- 摘要可能遗漏上下文。涉及正式决策时请回查原始轮次。未明确说明的取舍理由不会强行补写。
+</details>
 
-[安装教程与故障排查](docs/INSTALL.md) · [隐私与清除数据](PRIVACY.md) · [查看插件源码](plugins/thread-timeline)
+## Find your way back
+
+| When you want to… | In the sidebar |
+| --- | --- |
+| Resume one of several tasks | Pick a topic in the session overview to see its decisions and open questions. |
+| Understand why a fix changed | Expand a card to follow revisions, rejected options and retests. |
+| Check the original discussion | Press `/` to search, enter `#4` for turn four, then click the turn number. |
+| Return to where you were | Press `Esc` to clear the search and restore your reading position. |
+
+## Screenshots
+
+These examples use sample conversations. Click any image to open it at full size.
+
+<p align="center">
+  <a href="docs/images/overview.png"><img src="docs/images/overview.png" width="46%" alt="Decision summary and remaining checks in light mode"></a> &nbsp;
+  <a href="docs/images/topics.png"><img src="docs/images/topics.png" width="46%" alt="Session topics and open questions in dark mode"></a>
+</p>
+<p align="center">
+  <a href="docs/images/history.png">Search by turn</a> &nbsp; · &nbsp;
+  <a href="docs/images/settings.png">Background settings</a>
+</p>
+
+## Before you install
+
+- Use **Codex desktop** with local chats, plugins and side panels. The installer looks for a compatible CLI and Node.js 20.3+. Only macOS has been tested.
+- The plugin keeps **summaries and turn references** on your device. Model grouping of historical topics is opt-in per chat. [Review data and usage](PRIVACY.md#english).
+- **Automatic scrolling** needs macOS Accessibility access and a unique match. You can also copy a search phrase and use `⌘F` in the chat. Check important decisions against the original messages.
+
+[Installation and updates](docs/INSTALL.md#english) · [Plugin source](plugins/timeline) · [Report an issue](https://github.com/EliaukoaYoW/Thread-Atlas/issues)

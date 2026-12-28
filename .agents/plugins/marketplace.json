@@ -5,10 +5,10 @@
   },
   "plugins": [
     {
-      "name": "thread-timeline",
+      "name": "timeline",
       "source": {
         "source": "local",
-        "path": "./plugins/thread-timeline"
+        "path": "./plugins/timeline"
       },
       "policy": {
         "installation": "AVAILABLE",

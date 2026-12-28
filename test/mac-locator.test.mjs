@@ -4,10 +4,10 @@ import { EventEmitter, once } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
-import { createMacLocator } from '../plugins/thread-timeline/mac-locator.mjs';
+import { createMacLocator } from '../plugins/timeline/mac-locator.mjs';
 
 test('a boxed zero byte count from JXA exits on EOF and restores the session',async()=>{
-  const src=await readFile('plugins/thread-timeline/reveal-mac.js','utf8');
+  const src=await readFile('plugins/timeline/reveal-mac.js','utf8');
   const serve=runInNewContext(src+'\nserve');
   let closed=0;
   serve({close:()=>closed++},{availableData:{length:Object(0)}},{});
@@ -81,7 +81,7 @@ test('the worker receives the phrase and only numeric guide data, even across pi
   const response=client.reveal(phrase,guide);
   const line=jobs[0].writes[0];
   const chunks=[line.slice(0,16),line.slice(16,-4),line.slice(-4),''];
-  const script=await readFile('plugins/thread-timeline/reveal-mac.js','utf8');
+  const script=await readFile('plugins/timeline/reveal-mac.js','utf8');
   const serve=runInNewContext(script+'\nserve',{
     ObjC:{unwrap:value=>value},
     $:Object.assign(value=>({dataUsingEncoding:()=>value}),{

@@ -7,7 +7,7 @@ import re
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
-PLUGIN = "plugins/thread-timeline"
+PLUGIN = "plugins/timeline"
 CATALOG = ".agents/plugins/marketplace.json"
 MARKET = "thread-atlas"
 MODULES = """
@@ -17,9 +17,11 @@ semantics server sleep summary title transcript turn-data
 """.split()
 ASSETS = ["plugin.json", "mcp.json", "panel.html", "reveal-mac.js",
           "assets/timeline.png", "assets/timeline.svg"]
-FILES = ["Install.command", "install.mjs", "background.mjs", "README.md", "README.en.md",
+FILES = ["Install.command", "install.mjs", "background.mjs", "README.md", "README.zh-CN.md",
          "PRIVACY.md", "docs/INSTALL.md", CATALOG]
 FILES += ["docs/images/" + name + ".png" for name in ("overview", "history", "topics", "settings")]
+FILES += ["docs/images/" + name + ".svg" for name in (
+    "thread-atlas", "decision", "decision-mobile", "decision-zh", "decision-zh-mobile")]
 FILES += [PLUGIN + "/" + name for name in ASSETS + [m + ".mjs" for m in MODULES]]
 
 
@@ -31,13 +33,14 @@ def contents():
             raise ValueError("Expected regular release file: " + path)
         entries[path] = src.read_bytes()
     catalog = json.loads(entries[CATALOG])
-    catalog["plugins"] = [p for p in catalog["plugins"] if p["name"] == "thread-timeline"]
-    if len(catalog["plugins"]) != 1 or catalog["plugins"][0]["source"]["path"] != "./" + PLUGIN:
+    if (len(catalog["plugins"]) != 1 or catalog["plugins"][0]["name"] != "timeline"
+            or json.loads(entries[PLUGIN + "/plugin.json"])["name"] != "timeline"
+            or catalog["plugins"][0]["source"]["path"] != "./" + PLUGIN):
         raise ValueError("Unexpected plugin catalogue")
     if catalog["name"] != MARKET or catalog["interface"]["displayName"] != "Thread Atlas":
         raise ValueError("Unexpected marketplace")
     entries[CATALOG] = (json.dumps(catalog, ensure_ascii=False, indent=2) + "\n").encode()
-    guard = f"plugins/cache/{MARKET}/thread-timeline".encode()
+    guard = f"plugins/cache/{MARKET}/timeline".encode()
     if entries[PLUGIN + "/server.mjs"].count(guard) != 1:
         raise ValueError("Check the cache guard before packaging")
     for name, payload in entries.items():
@@ -47,7 +50,7 @@ def contents():
         if re.search(r"/Users/[^/\s]+/|/private/tmp/|/home/[^/\s]+/", text):
             raise ValueError("Review a local path in " + name)
         if name.endswith(".md"):
-            for link in re.findall(r'(?:\]\(|src=")([^)"\s#]+)', text):
+            for link in re.findall(r'(?:\]\(|(?:src|srcset|href)=")([^)"\s#]+)', text):
                 if link.startswith("https://"):
                     continue
                 target = (ROOT / name).parent / link

@@ -325,7 +325,7 @@ export async function dispatch(method, params, view) {
     case 'initialize': return {
       protocolVersion: ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25'].includes(params.protocolVersion)
         ? params.protocolVersion : '2025-11-25',
-      serverInfo: { name: 'thread-timeline', version, icons }, capabilities: { tools: {}, resources: {} }
+      serverInfo: { name: 'timeline', version, icons }, capabilities: { tools: {}, resources: {} }
     };
     case 'ping': return {};
     case 'tools/list': return { tools };

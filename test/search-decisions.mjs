@@ -1,5 +1,5 @@
 // Synthetic evidence and expected notes shared by the offline design and tests.
-import { turnSignature } from '../plugins/thread-timeline/turn-data.mjs';
+import { turnSignature } from '../plugins/timeline/turn-data.mjs';
 
 const rows=[
   ['搜索接口太慢了，先加个缓存看看。','根因是原查询缺少合适的数据库索引。已将搜索结果缓存 5 分钟。压测 P95 从 1.2 秒降到 300 毫秒。'],

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { topicsFor,topicHint } from '../plugins/thread-timeline/overview.mjs';
-import { readSemantics } from '../plugins/thread-timeline/semantics.mjs';
+import { topicsFor,topicHint } from '../plugins/timeline/overview.mjs';
+import { readSemantics } from '../plugins/timeline/semantics.mjs';
 
 const note=(question,i)=>({question,start:i+1,end:i+1,action:'采用联合索引。',outcome:'实测 420 毫秒。',state:'已处理'});
 test('only three substantive completed rounds qualify, counting actual non-contiguous members',()=>{

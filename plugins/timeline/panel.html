@@ -2192,7 +2192,7 @@ function connect() {
   return connecting ??= initialize().finally(()=>{ connecting=null; });
 }
 async function initialize() {
-  const init = await rpc('ui/initialize',{ appInfo:{ name:'thread-timeline',version:currentVersion() },appCapabilities:{},protocolVersion:'2026-01-26' });
+  const init = await rpc('ui/initialize',{ appInfo:{ name:'timeline',version:currentVersion() },appCapabilities:{},protocolVersion:'2026-01-26' });
   if (signal.aborted) return;
   canRequest = Boolean(init.hostCapabilities?.message?.text);
   theme(init.hostContext);

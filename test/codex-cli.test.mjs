@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join, delimiter, dirname } from 'node:path';
-import { findCodex, workerEnv, workerArgs } from '../plugins/thread-timeline/codex-cli.mjs';
+import { findCodex, workerEnv, workerArgs } from '../plugins/timeline/codex-cli.mjs';
 
 const mac={platform:'darwin',env:{},userHome:'/Example User',node:'/usr/bin/node',cwd:'/project'};
 test('a relocated app, user Applications and a standalone CLI can each supply Codex',()=>{

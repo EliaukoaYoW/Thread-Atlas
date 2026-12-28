@@ -1,6 +1,6 @@
 // Synthetic turns. Deliberately omit all model links and change titles at
 // each stage so the example exercises the same recovery path as the plugin.
-import { requestSignature } from '../plugins/thread-timeline/turn-data.mjs';
+import { requestSignature } from '../plugins/timeline/turn-data.mjs';
 
 const steps=[
   ['解决导出报表重复提交','已为提交按钮增加防抖。','报表导出重复提交修复','为提交按钮增加防抖。','已处理'],

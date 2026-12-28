@@ -11,7 +11,7 @@ const initial=dirname(fileURLToPath(import.meta.url));
 const parent=dirname(initial);
 const release=/^\d+\.\d+\.\d+$/;
 const installed=release.test(basename(initial)) &&
-  await realpath(join(home,'plugins/cache/thread-atlas/thread-timeline')).catch(()=>null)===parent;
+  await realpath(join(home,'plugins/cache/thread-atlas/timeline')).catch(()=>null)===parent;
 const read=(root,name)=>readFile(join(root,name),'utf8');
 const entry=await read(initial,'server.mjs');
 const config=await read(initial,'mcp.json');
@@ -25,7 +25,7 @@ async function panelStamp(root) {
 
 async function load(root,stamp) {
   const {version,name}=JSON.parse(await read(root,'plugin.json'));
-  if (name!=='thread-timeline' || !release.test(version) || (installed && version!==basename(root)))
+  if (name!=='timeline' || !release.test(version) || (installed && version!==basename(root)))
     throw Error('invalid release');
   const source=await read(root,'panel.html');
   if (!source.includes('id="timeline-view"') || !source.includes('id="timeline-shell"') ||

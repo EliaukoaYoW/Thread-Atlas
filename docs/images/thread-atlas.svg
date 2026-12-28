@@ -1,0 +1,135 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1280" height="336" viewBox="0 0 1280 336" role="img" aria-labelledby="title desc">
+  <title id="title">Thread Atlas</title>
+  <desc id="desc">A conversation timeline for Codex. A mint trail connects three waypoints on a contour map.</desc>
+  <defs>
+    <linearGradient id="base" x2="1" y2=".32">
+      <stop stop-color="#10151d"/><stop offset=".48" stop-color="#0c191f"/><stop offset="1" stop-color="#0a3031"/>
+    </linearGradient>
+    <linearGradient id="shade">
+      <stop stop-color="#10151d"/><stop offset=".36" stop-color="#0e171e"/><stop offset=".64" stop-color="#0c191f" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="halo">
+      <stop stop-color="#56f6bb" stop-opacity=".48"/><stop offset="1" stop-color="#19c591" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ink">
+      <stop stop-color="#85b2be" stop-opacity="0"/><stop offset=".35" stop-color="#acffe1"/><stop offset="1" stop-color="#55efb4"/>
+    </linearGradient>
+    <pattern id="grid" width="72" height="72" patternUnits="userSpaceOnUse">
+      <path d="M72 0H0V72" stroke="#73cab7" stroke-opacity=".14" fill="none"/>
+      <path d="M0 5V0H5 M67 0H72V5 M0 67V72H5 M67 72H72V67" fill="none" stroke="#a1e0ca" stroke-opacity=".27"/>
+    </pattern>
+    <clipPath id="frame"><rect width="1280" height="336" rx="26"/></clipPath>
+    <path id="trail" d="M514 372C670 348 680 226 785 226S905 123 980 151S1086 202 1140 91"/>
+    <path id="mountain" d="M-130 4 C-132 -28 -79 -47 -68 -78 S-36 -145 12 -136 S67 -99 104 -95 C159 -91 201 -48 173 -11 S125 19 93 58 S8 136 -26 93 S-126 53 -130 4Z"/>
+    <path id="east" d="M-115 -41C-76 -72 -38 -38 11 -72S88 -85 118 -67S134 -15 87 15S60 46 24 66S-70 105 -87 60S-147 -17 -115 -41Z"/>
+    <g id="stop"><circle r="16" fill="#092229" stroke="#7cefca" stroke-opacity=".44"/><circle r="9" fill="#0b2728" stroke="#b0ffe1" stroke-width="3.8"/></g>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1280" height="336" fill="url(#base)"/>
+    <rect width="1280" height="336" fill="url(#grid)"/>
+    <g fill="none" stroke="#66ccaf" stroke-width="1.25" stroke-opacity=".31">
+      <g transform="translate(1150 88) rotate(-16)">
+        <use xlink:href="#mountain" transform="translate(-1.5 0) scale(0.073)" stroke-width="15.75"/>
+        <use xlink:href="#mountain" transform="translate(-3.0 0) scale(0.146)" stroke-width="7.88"/>
+        <use xlink:href="#mountain" transform="translate(-4.5 0) scale(0.219)" stroke-width="5.25"/>
+        <use xlink:href="#mountain" transform="translate(-6.0 0) scale(0.292)" stroke-width="3.94"/>
+        <use xlink:href="#mountain" transform="translate(-7.5 0) scale(0.365)" stroke-width="3.15" stroke-opacity=".55"/>
+        <use xlink:href="#mountain" transform="translate(-9.0 0) scale(0.438)" stroke-width="2.63"/>
+        <use xlink:href="#mountain" transform="translate(-10.5 0) scale(0.511)" stroke-width="2.25"/>
+        <use xlink:href="#mountain" transform="translate(-12.0 0) scale(0.584)" stroke-width="1.97"/>
+        <use xlink:href="#mountain" transform="translate(-13.5 0) scale(0.657)" stroke-width="1.75"/>
+        <use xlink:href="#mountain" transform="translate(-15.0 0) scale(0.730)" stroke-width="1.58" stroke-opacity=".55"/>
+        <use xlink:href="#mountain" transform="translate(-16.5 0) scale(0.803)" stroke-width="1.43"/>
+        <use xlink:href="#mountain" transform="translate(-18.0 0) scale(0.876)" stroke-width="1.31"/>
+        <use xlink:href="#mountain" transform="translate(-19.5 0) scale(0.949)" stroke-width="1.21"/>
+        <use xlink:href="#mountain" transform="translate(-21.0 0) scale(1.022)" stroke-width="1.13"/>
+        <use xlink:href="#mountain" transform="translate(-22.5 0) scale(1.095)" stroke-width="1.05" stroke-opacity=".55"/>
+        <use xlink:href="#mountain" transform="translate(-24.0 0) scale(1.168)" stroke-width="0.98"/>
+        <use xlink:href="#mountain" transform="translate(-25.5 0) scale(1.241)" stroke-width="0.93"/>
+        <use xlink:href="#mountain" transform="translate(-27.0 0) scale(1.314)" stroke-width="0.88"/>
+        <use xlink:href="#mountain" transform="translate(-28.5 0) scale(1.387)" stroke-width="0.83"/>
+        <use xlink:href="#mountain" transform="translate(-30.0 0) scale(1.460)" stroke-width="0.79" stroke-opacity=".55"/>
+        <use xlink:href="#mountain" transform="translate(-31.5 0) scale(1.533)" stroke-width="0.75"/>
+        <use xlink:href="#mountain" transform="translate(-33.0 0) scale(1.606)" stroke-width="0.72"/>
+        <use xlink:href="#mountain" transform="translate(-34.5 0) scale(1.679)" stroke-width="0.68"/>
+        <use xlink:href="#mountain" transform="translate(-36.0 0) scale(1.752)" stroke-width="0.66"/>
+        <use xlink:href="#mountain" transform="translate(-37.5 0) scale(1.825)" stroke-width="0.63" stroke-opacity=".55"/>
+        <use xlink:href="#mountain" transform="translate(-39.0 0) scale(1.898)" stroke-width="0.61"/>
+        <use xlink:href="#mountain" transform="translate(-40.5 0) scale(1.971)" stroke-width="0.58"/>
+        <use xlink:href="#mountain" transform="translate(-42.0 0) scale(2.044)" stroke-width="0.56"/>
+        <use xlink:href="#mountain" transform="translate(-43.5 0) scale(2.117)" stroke-width="0.54"/>
+      </g>
+      <g transform="translate(684 -54) rotate(-18)">
+        <use xlink:href="#east" transform="translate(-1.0 0) scale(0.094)" stroke-width="12.23"/>
+        <use xlink:href="#east" transform="translate(-2.0 0) scale(0.188)" stroke-width="6.12"/>
+        <use xlink:href="#east" transform="translate(-3.0 0) scale(0.282)" stroke-width="4.08"/>
+        <use xlink:href="#east" transform="translate(-4.0 0) scale(0.376)" stroke-width="3.06"/>
+        <use xlink:href="#east" transform="translate(-5.0 0) scale(0.470)" stroke-width="2.45" stroke-opacity=".55"/>
+        <use xlink:href="#east" transform="translate(-6.0 0) scale(0.564)" stroke-width="2.04"/>
+        <use xlink:href="#east" transform="translate(-7.0 0) scale(0.658)" stroke-width="1.75"/>
+        <use xlink:href="#east" transform="translate(-8.0 0) scale(0.752)" stroke-width="1.53"/>
+        <use xlink:href="#east" transform="translate(-9.0 0) scale(0.846)" stroke-width="1.36"/>
+        <use xlink:href="#east" transform="translate(-10.0 0) scale(0.940)" stroke-width="1.22" stroke-opacity=".55"/>
+        <use xlink:href="#east" transform="translate(-11.0 0) scale(1.034)" stroke-width="1.11"/>
+        <use xlink:href="#east" transform="translate(-12.0 0) scale(1.128)" stroke-width="1.02"/>
+        <use xlink:href="#east" transform="translate(-13.0 0) scale(1.222)" stroke-width="0.94"/>
+        <use xlink:href="#east" transform="translate(-14.0 0) scale(1.316)" stroke-width="0.87"/>
+        <use xlink:href="#east" transform="translate(-15.0 0) scale(1.410)" stroke-width="0.82" stroke-opacity=".55"/>
+        <use xlink:href="#east" transform="translate(-16.0 0) scale(1.504)" stroke-width="0.76"/>
+        <use xlink:href="#east" transform="translate(-17.0 0) scale(1.598)" stroke-width="0.72"/>
+        <use xlink:href="#east" transform="translate(-18.0 0) scale(1.692)" stroke-width="0.68"/>
+        <use xlink:href="#east" transform="translate(-19.0 0) scale(1.786)" stroke-width="0.64"/>
+        <use xlink:href="#east" transform="translate(-20.0 0) scale(1.880)" stroke-width="0.61" stroke-opacity=".55"/>
+        <use xlink:href="#east" transform="translate(-21.0 0) scale(1.974)" stroke-width="0.58"/>
+      </g>
+      <g transform="translate(735 427) rotate(-19)">
+        <use xlink:href="#east" transform="translate(-2.0 0) scale(0.086)" stroke-width="13.37"/>
+        <use xlink:href="#east" transform="translate(-4.0 0) scale(0.172)" stroke-width="6.69"/>
+        <use xlink:href="#east" transform="translate(-6.0 0) scale(0.258)" stroke-width="4.46"/>
+        <use xlink:href="#east" transform="translate(-8.0 0) scale(0.344)" stroke-width="3.34"/>
+        <use xlink:href="#east" transform="translate(-10.0 0) scale(0.430)" stroke-width="2.67" stroke-opacity=".55"/>
+        <use xlink:href="#east" transform="translate(-12.0 0) scale(0.516)" stroke-width="2.23"/>
+        <use xlink:href="#east" transform="translate(-14.0 0) scale(0.602)" stroke-width="1.91"/>
+        <use xlink:href="#east" transform="translate(-16.0 0) scale(0.688)" stroke-width="1.67"/>
+        <use xlink:href="#east" transform="translate(-18.0 0) scale(0.774)" stroke-width="1.49"/>
+        <use xlink:href="#east" transform="translate(-20.0 0) scale(0.860)" stroke-width="1.34" stroke-opacity=".55"/>
+        <use xlink:href="#east" transform="translate(-22.0 0) scale(0.946)" stroke-width="1.22"/>
+        <use xlink:href="#east" transform="translate(-24.0 0) scale(1.032)" stroke-width="1.11"/>
+        <use xlink:href="#east" transform="translate(-26.0 0) scale(1.118)" stroke-width="1.03"/>
+        <use xlink:href="#east" transform="translate(-28.0 0) scale(1.204)" stroke-width="0.96"/>
+        <use xlink:href="#east" transform="translate(-30.0 0) scale(1.290)" stroke-width="0.89" stroke-opacity=".55"/>
+        <use xlink:href="#east" transform="translate(-32.0 0) scale(1.376)" stroke-width="0.84"/>
+        <use xlink:href="#east" transform="translate(-34.0 0) scale(1.462)" stroke-width="0.79"/>
+        <use xlink:href="#east" transform="translate(-36.0 0) scale(1.548)" stroke-width="0.74"/>
+        <use xlink:href="#east" transform="translate(-38.0 0) scale(1.634)" stroke-width="0.70"/>
+        <use xlink:href="#east" transform="translate(-40.0 0) scale(1.720)" stroke-width="0.67" stroke-opacity=".55"/>
+        <use xlink:href="#east" transform="translate(-42.0 0) scale(1.806)" stroke-width="0.64"/>
+        <use xlink:href="#east" transform="translate(-44.0 0) scale(1.892)" stroke-width="0.61"/>
+        <use xlink:href="#east" transform="translate(-46.0 0) scale(1.978)" stroke-width="0.58"/>
+        <use xlink:href="#east" transform="translate(-48.0 0) scale(2.064)" stroke-width="0.56"/>
+      </g>
+    </g>
+    <rect width="1280" height="336" fill="url(#shade)"/>
+    <use xlink:href="#trail" fill="none" stroke="#0c2024" stroke-width="12" opacity=".45"/>
+    <use xlink:href="#trail" fill="none" stroke="url(#ink)" stroke-width="4.5" stroke-linecap="round"/>
+    <use xlink:href="#stop" x="785" y="226"/>
+    <use xlink:href="#stop" x="980" y="151"/>
+    <g transform="translate(1140 91)">
+      <circle r="112" fill="url(#halo)"/>
+      <circle r="40" stroke="#55ecb5" fill="none" stroke-opacity=".45"/>
+      <circle r="26" stroke="#55ecb5" fill="#25d5a2" fill-opacity=".26"/>
+      <circle r="16" fill="#70fbc4" stroke="#0d302c" stroke-width="5"/>
+    </g>
+    <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+      <g transform="translate(71 42) scale(.88)">
+        <path d="M19 24V40" stroke="#83a39f" stroke-width="3.6"/>
+        <circle cx="19" cy="18.5" r="4.4" fill="none" stroke="white" stroke-width="3.4"/>
+        <circle cx="19" cy="45.5" r="5.2" fill="#55ecb5"/>
+        <path d="M33 18.5H47 M33 32H41 M33 45.5H47" fill="none" stroke="#eaf9fa" stroke-width="6.4" stroke-linecap="round"/>
+      </g>
+      <text x="136" y="77" fill="#89eec7" font-size="20" font-weight="600" letter-spacing="4">CODEX PLUGIN</text>
+      <text x="76" y="195" fill="#f4fbfb" font-size="100" font-weight="700" letter-spacing="-1.6" word-spacing="3">Thread Atlas</text>
+      <text x="81" y="261" fill="#c3d5db" font-size="33" font-weight="400" letter-spacing=".1">A timeline for long conversations.</text>
+    </g>
+  </g>
+</svg>

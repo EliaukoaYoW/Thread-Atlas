@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { turns,notes } from './lifecycle-example.mjs';
-import { organize, entriesFor, indexNotes } from '../plugins/thread-timeline/summary.mjs';
-import { requestSignature, turnSignature, members, roundLabel, revisionOf } from '../plugins/thread-timeline/turn-data.mjs';
-import { references, locateRound } from '../plugins/thread-timeline/navigate.mjs';
+import { organize, entriesFor, indexNotes } from '../plugins/timeline/summary.mjs';
+import { requestSignature, turnSignature, members, roundLabel, revisionOf } from '../plugins/timeline/turn-data.mjs';
+import { references, locateRound } from '../plugins/timeline/navigate.mjs';
 import { searchTurns } from './search-decisions.mjs';
 
 test('local reversal keeps the adopted result through a confirmation, without inferring a missing reason',()=>{

@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { createSleep } from '../plugins/thread-timeline/sleep.mjs';
+import { createSleep } from '../plugins/timeline/sleep.mjs';
 
 const id='local',token='a'.repeat(24),stamp={file:'/session.jsonl',ino:1,size:80,mtimeMs:42};
 function setup(t,{listen,stat,inspect=async()=>''}={}) {

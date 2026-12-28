@@ -1,8 +1,8 @@
 # 安装对话时间线 · Install Thread Timeline
 
-[中文介绍](../README.md) · [English instructions](#english) · [隐私与用量 / Privacy](../PRIVACY.md)
+[English README](../README.md) · [中文介绍](../README.zh-CN.md) · [English instructions](#english) · [隐私与用量 / Privacy](../PRIVACY.md)
 
-[下载 Thread Atlas](https://github.com/EliaukoaYoW/Thread-Atlas/archive/refs/heads/main.zip) · `thread-timeline@thread-atlas`
+[下载 Thread Atlas](https://github.com/EliaukoaYoW/Thread-Atlas/archive/refs/heads/main.zip) · `timeline@thread-atlas`
 
 ## macOS 快速安装
 
@@ -54,7 +54,8 @@ node background.mjs enable
 
 以上命令分别查看、关闭或开启后台摘要。开启时会停用检测到的旧配套钩子。若使用自定义 CLI，请在这些命令前同样加上 `CODEX_BINARY`。
 
-- **更新**。从相同来源解压新版，再运行安装器。常规重装保留原来的开关，`--local-only` 会明确关闭。原本手动注册源码目录的用户应继续从该目录更新。
+- 从相同来源解压新版，再运行安装器即可**更新**。常规重装保留原来的开关，`--local-only` 会明确关闭。手动注册源码目录的用户请继续从原市场更新。
+- **从 0.27.0 升级**时，请先关闭所有时间线面板，保留启用状态的旧插件，直接运行新版安装器。它会将原安装器管理的旧标识迁移到 `timeline@thread-atlas`，保留原数据并复制摘要和设置。完成后重开面板。手动注册的市场和开发版不参与自动迁移。
 - **验证或卸载**。在已配置 `codex` 的终端运行下列命令。第一组仅查看，第二组卸载。移除市场前请确认它只用于此插件。若要清除本地摘要，请先按[隐私说明](../PRIVACY.md)记下专用数据目录。
 
 ```sh
@@ -63,7 +64,7 @@ codex plugin list --marketplace "$MARKET"
 ```
 
 ```sh
-codex plugin remove "thread-timeline@$MARKET"
+codex plugin remove timeline@thread-atlas
 codex plugin marketplace remove "$MARKET"
 ```
 
@@ -77,6 +78,6 @@ codex plugin marketplace remove "$MARKET"
 4. After **Installed and enabled** appears, open a local chat and select **对话时间线** in a new side tab. Search with `/` or type `#4` for turn four. The gear controls background summaries across local chats. Model-based topic grouping is opt-in per chat.
 5. For a custom CLI, prefix the Node commands with `CODEX_BINARY="/absolute/path/to/codex"`. If the panel is missing, check the active Codex profile, reopen the tab and restart the desktop app if needed. Automatic scrolling requires macOS and optional Accessibility access.
 6. A standard installation checks tool isolation in a blank temporary profile, without starting a model turn. Local-only installation skips the check. If you see **Background isolation unconfirmed**, local summaries still work. Update the CLI or select a compatible one. Account and model access are checked separately at runtime.
-7. To update, rerun the installer from a newer package with the same marketplace name. Existing settings persist. If a marketplace is already registered from another source, update there. To uninstall, use plugin settings or the CLI commands above, removing the marketplace only if dedicated to this plugin. See the [data removal steps](../PRIVACY.md#english) before uninstalling.
+7. To upgrade from 0.27.0, close timeline panels, leave the old plugin installed and enabled, and rerun the installer. It migrates installer-managed copies to `timeline@thread-atlas`, copies summaries and preferences, and retains the old data. Existing settings persist. If a marketplace is already registered from another source, update there. To uninstall, use plugin settings or the CLI commands above, removing the marketplace only if dedicated to this plugin. See the [data removal steps](../PRIVACY.md#english) before uninstalling.
 
 The installer stores a managed copy under `$CODEX_HOME/timeline-install/<market>`. You can move the extracted files after installation. Desktop integration has been tested on macOS only.

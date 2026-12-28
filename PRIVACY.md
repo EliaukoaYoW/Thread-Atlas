@@ -1,6 +1,6 @@
 # 隐私、权限与模型用量 · Privacy, permissions and usage
 
-[使用说明](README.md) · [安装教程](docs/INSTALL.md) · [English](#english)
+[使用说明](README.zh-CN.md) · [English README](README.md) · [安装教程](docs/INSTALL.md) · [English](#english)
 
 **先做选择。** 全新安装默认开启后台摘要。若会话涉及客户资料、内部代码或其他不适合交给模型的内容，首次安装就用 `sh Install.command --local-only`。已安装用户可在齿轮中关闭「使用后台模型」并保存，或运行 `node background.mjs disable`。这会阻止新的自动模型任务，已有摘要保留，已发出的请求无法撤回。此开关不控制 Codex 主对话本身。
 
@@ -44,6 +44,8 @@
 - **辅助功能，可选。** macOS 自动定位会通过辅助功能读取当前客户端窗口的界面文字、匹配目标并尝试滚动。可拒绝授权，手动用 ⌘F 查找。插件不会代为开启系统权限。点击复制会把摘要或定位词放进系统剪贴板，可能受设备剪贴板同步设置影响。
 - **本机文件。** 默认 `CODEX_HOME` 为 `~/.codex`。安装器副本位于 `timeline-install/<市场名>`，插件缓存由 Codex 管理。数据保存在宿主分配的 `PLUGIN_DATA`，缺省回退到 `$CODEX_HOME/thread-timeline`。摘要、轮次关联和指纹、主题、偏好及开关以本机文件保存，插件未额外加密，没有定期删除承诺。调度账本在写入时滚动清理，通常保留最近 24 小时的批次时间、指纹和重试状态，最多 256 条。长期不写入时旧文件可继续存在。
 
+从 0.27.0 使用安装器升级时，安装器会在本机将原有摘要、索引、主题、偏好和调度记录复制到新标识的数据目录，不覆盖已存在的文件。旧目录会保留。若需要彻底清理，可在升级前按下方步骤记下旧目录，卸载后核对并分别清理新旧两处。
+
 ### 如何删除
 
 1. 关闭后台模型并关闭所有时间线面板。**卸载前**在终端执行以下命令，只打印本插件数据目录。若没有返回路径，请先核对插件是否已启用及当前用户配置。
@@ -64,4 +66,5 @@ codex mcp list --json | node -e 'const servers=JSON.parse(require("node:fs").rea
 - **Sensitive data.** Automatic extraction omits raw images, tries to skip recognized secrets and filters fenced code, links, some paths and emails. Descriptions of images and private text may remain. Use local mode for sensitive conversations.
 - **Usage.** The tables above give question and answer excerpt budgets in UTF-16 units and rolling batch thresholds. Balanced mode targets 480 and 1,600 units per turn. Normal scheduling waits 15 seconds of idle time and ordinarily spaces starts by at least 90 seconds. At 8 starts per hour or 36 per day the interval increases to 8 or 15 minutes respectively. These slowdowns are shared across panels and do not cap usage. Token counts also depend on context, prompts, output, reasoning and retries.
 - **Permissions.** Installation registers a local marketplace and runs Node.js and Codex as the current user over stdio. It adds no login service or legacy summary hook. Optional macOS Accessibility access lets automatic navigation inspect the app window and scroll to a match. Manual search works without this permission. Copy actions write to the system clipboard.
+- Upgrading from 0.27.0 with the installer copies known summary files, indexes, topics, preferences and scheduling records into the new plugin data directory without replacing existing files. The old folder stays on disk. To remove both copies later, note the original folder before upgrading and the new folder before uninstalling.
 - **Retention and removal.** Data files in `PLUGIN_DATA` have no extra plugin encryption or automatic expiration. The fallback is `$CODEX_HOME/thread-timeline`. The scheduling ledger is pruned on write to a rolling day, up to 256 rows. Disable summaries and close panels. Before uninstalling, run the command above to identify the dedicated data folder. After uninstalling, back up or delete only that verified folder and the managed copy in `$CODEX_HOME/timeline-install/<market>`. Leave the original Codex session files intact. Local deletion does not recall model requests.

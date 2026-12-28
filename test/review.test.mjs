@@ -7,19 +7,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate as tick } from 'node:timers/promises';
 import { searchTurns, searchNotes } from './search-decisions.mjs';
-import { backgroundMode } from '../plugins/thread-timeline/background-mode.mjs';
+import { backgroundMode } from '../plugins/timeline/background-mode.mjs';
 
 const root=await mkdtemp(join(tmpdir(),'timeline-review-test-'));
 process.env.PLUGIN_DATA=root;
 process.env.CODEX_HOME=root;
 after(()=>rm(root,{recursive:true,force:true}));
-const {coverage,sources}=await import('../plugins/thread-timeline/backfill.mjs');
-const {createScheduler,enabled,reserve,settings}=await import('../plugins/thread-timeline/scheduler.mjs');
-const {selectRounds,reviewRows,checkReviewNote}=await import('../plugins/thread-timeline/review.mjs');
-const {session}=await import('../plugins/thread-timeline/review-worker.mjs');
-const {entriesFor}=await import('../plugins/thread-timeline/summary.mjs');
-const {Transcript}=await import('../plugins/thread-timeline/transcript.mjs');
-const {revisionOf}=await import('../plugins/thread-timeline/turn-data.mjs');
+const {coverage,sources}=await import('../plugins/timeline/backfill.mjs');
+const {createScheduler,enabled,reserve,settings}=await import('../plugins/timeline/scheduler.mjs');
+const {selectRounds,reviewRows,checkReviewNote}=await import('../plugins/timeline/review.mjs');
+const {session}=await import('../plugins/timeline/review-worker.mjs');
+const {entriesFor}=await import('../plugins/timeline/summary.mjs');
+const {Transcript}=await import('../plugins/timeline/transcript.mjs');
+const {revisionOf}=await import('../plugins/timeline/turn-data.mjs');
 
 const when=Date.now(),empty={automatic:[],saved:[],filled:[]};
 const turn=(question,answer)=>({question,answer,aborted:false,pending:false,completedAt:when});
@@ -237,7 +237,7 @@ test('shared reservations survive restarts, and cancellation is not a failed att
 });
 
 test('a 150-turn backlog keeps moving past both rolling thresholds under all three schedules',async()=>{
-  const {schedules}=await import('../plugins/thread-timeline/preferences.mjs');
+  const {schedules}=await import('../plugins/timeline/preferences.mjs');
   for (const [frequency,rate] of Object.entries(schedules)) {
     const dir=join(root,'backlog-'+frequency);
     await mkdir(dir);
@@ -267,7 +267,7 @@ test('a 150-turn backlog keeps moving past both rolling thresholds under all thr
 test('old budget rows migrate as starts without inventing failures',async()=>{
   const dir=join(root,'migration');
   await mkdir(dir);
-  const {jobKeys}=await import('../plugins/thread-timeline/review.mjs');
+  const {jobKeys}=await import('../plugins/timeline/review.mjs');
   const turns=[old,banal,banal],keys=jobKeys('one',turns,[1]);
   await writeFile(join(dir,'review-budget.json'),JSON.stringify(Array.from({length:12},(_,i)=>({at:when-7200000+i,keys}))));
   const p=await reserve(dir,when,'one',turns,{missing:[1]});
