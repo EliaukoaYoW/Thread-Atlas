@@ -2,14 +2,44 @@
   <img src="docs/images/thread-atlas.svg" alt="Thread Atlas — A conversation timeline for Codex" width="100%">
 </p>
 <p align="center">
-  <a href="https://github.com/EliaukoaYoW/Thread-Atlas/archive/refs/heads/main.zip"><strong>Download ZIP</strong></a> &nbsp; · &nbsp;
-  <a href="#quick-start">Quick start</a> &nbsp; · &nbsp;
-  <a href="#screenshots">Screenshots</a> &nbsp; · &nbsp;
-  <a href="PRIVACY.md#english">Privacy</a> &nbsp; · &nbsp;
-  <a href="README.zh-CN.md">简体中文</a>
+  <a href="https://github.com/EliaukoaYoW/Thread-Atlas/releases/latest/download/thread-atlas.zip"><img alt="Download ZIP" src="docs/buttons/zip.svg" height="31"></a>
+  <a href="https://github.com/EliaukoaYoW/Thread-Atlas/releases"><img alt="Releases" src="docs/buttons/releases.svg" height="31"></a>
+  <a href="README.zh-CN.md"><img alt="简体中文" src="docs/buttons/language.svg" height="31"></a>
 </p>
 
 **Thread Atlas** groups related turns in a Codex conversation into a searchable timeline. Pick up a project days later and see what you tried, why you changed course, and which results you verified.
+
+## Install with Codex
+
+Copy the block below into a Codex chat and send it.
+
+```text
+Install timeline@thread-atlas.
+Use the latest GitHub release from
+EliaukoaYoW/Thread-Atlas. Verify
+thread-atlas.zip against its .sha256
+file before extracting it. Inside
+Thread-Atlas, run
+sh Install.command </dev/null
+and confirm the plugin is enabled.
+```
+
+Once installed, open a new side tab in a local chat and select **对话时间线** (Timeline).
+
+New installations use your ChatGPT allowance to summarize selected excerpts when the panel is visible and the chat is idle. For local summaries only, replace the command above with `sh Install.command --local-only </dev/null`.
+
+<details>
+<summary><strong>Install or update manually</strong></summary>
+
+Download `thread-atlas.zip` from the latest release, extract the entire folder, and double-click **Install.command**. For updates, close the timeline panel first and leave the existing plugin installed.
+
+<p align="center">
+  <a href="https://github.com/EliaukoaYoW/Thread-Atlas/releases/latest/download/thread-atlas.zip"><img alt="Download ZIP" src="docs/buttons/zip.svg" height="31"></a>
+  <a href="https://github.com/EliaukoaYoW/Thread-Atlas/releases/latest/download/thread-atlas.zip.sha256"><img alt="SHA-256" src="docs/buttons/sha.svg" height="31"></a>
+  <a href="docs/INSTALL.md#english"><img alt="Install guide" src="docs/buttons/guide.svg" height="31"></a>
+</p>
+
+</details>
 
 <picture>
   <source media="(max-width: 640px)" srcset="docs/images/decision-mobile.svg">
@@ -17,30 +47,6 @@
 </picture>
 
 <p align="center"><sub>Example decision, translated into English. The sidebar and summaries are primarily in Chinese.</sub></p>
-
-## Quick start
-
-**Plugin ID** &nbsp; `timeline@thread-atlas`
-
-1. [Download the ZIP](https://github.com/EliaukoaYoW/Thread-Atlas/archive/refs/heads/main.zip) and extract the entire folder.
-2. Double-click **Install.command**. For local summaries only, run `sh Install.command --local-only` from the extracted folder instead.
-3. In a local Codex chat, open a side tab and select **对话时间线** (Timeline).
-
-New installs use your ChatGPT allowance to summarize selected excerpts while the panel is visible and the chat is idle. No separate API key is needed. [What gets sent?](PRIVACY.md#english)
-
-<details>
-<summary><strong>Install from the command line</strong></summary>
-
-Run these commands from the extracted folder with Node.js 20.3+ and a plugin-capable Codex CLI on your PATH. Keep the folder in place when using this method.
-
-```sh
-codex plugin marketplace add "$PWD"
-codex plugin add timeline@thread-atlas
-```
-
-Use one installation method per profile. If you used the installer before, run it again for updates.
-
-</details>
 
 ## Find your way back
 
@@ -59,15 +65,25 @@ These examples use sample conversations. Click any image to open it at full size
   <a href="docs/images/overview.png"><img src="docs/images/overview.png" width="46%" alt="Decision summary and remaining checks in light mode"></a> &nbsp;
   <a href="docs/images/topics.png"><img src="docs/images/topics.png" width="46%" alt="Session topics and open questions in dark mode"></a>
 </p>
+
+<details>
+<summary><strong>Search by turn and background settings</strong></summary>
+
 <p align="center">
-  <a href="docs/images/history.png">Search by turn</a> &nbsp; · &nbsp;
-  <a href="docs/images/settings.png">Background settings</a>
+  <a href="docs/images/history.png"><img src="docs/images/history.png" width="46%" alt="Find a specific revision"></a> &nbsp;
+  <a href="docs/images/settings.png"><img src="docs/images/settings.png" width="46%" alt="Choose summary settings"></a>
 </p>
+
+</details>
 
 ## Before you install
 
 - Use **Codex desktop** with local chats, plugins and side panels. The installer looks for a compatible CLI and Node.js 20.3+. Only macOS has been tested.
-- The plugin keeps **summaries and turn references** on your device. Model grouping of historical topics is opt-in per chat. [Review data and usage](PRIVACY.md#english).
+- The plugin keeps **summaries and turn references** on your device. Model grouping of historical topics is opt-in per chat..
 - **Automatic scrolling** needs macOS Accessibility access and a unique match. You can also copy a search phrase and use `⌘F` in the chat. Check important decisions against the original messages.
 
-[Installation and updates](docs/INSTALL.md#english) · [Plugin source](plugins/timeline) · [Report an issue](https://github.com/EliaukoaYoW/Thread-Atlas/issues)
+<p align="center">
+  <a href="docs/INSTALL.md#english"><img alt="Install guide" src="docs/buttons/guide.svg" height="31"></a>
+  <a href="PRIVACY.md#english"><img alt="Privacy" src="docs/buttons/privacy.svg" height="31"></a>
+  <a href="https://github.com/EliaukoaYoW/Thread-Atlas/issues"><img alt="Report an issue" src="docs/buttons/issue.svg" height="31"></a>
+</p>

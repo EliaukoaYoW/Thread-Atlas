@@ -1,6 +1,11 @@
 # 隐私、权限与模型用量 · Privacy, permissions and usage
 
-[使用说明](README.zh-CN.md) · [English README](README.md) · [安装教程](docs/INSTALL.md) · [English](#english)
+<p>
+  <a href="README.md"><img alt="Thread Atlas" src="docs/buttons/home.svg" height="36"></a> &nbsp;
+  <a href="README.zh-CN.md"><img alt="简体中文" src="docs/buttons/language.svg" height="36"></a> &nbsp;
+  <a href="docs/INSTALL.md"><img alt="安装指南" src="docs/buttons/guide-zh.svg" height="36"></a> &nbsp;
+  <a href="#english"><img alt="English" src="docs/buttons/language-zh.svg" height="36"></a>
+</p>
 
 **先做选择。** 全新安装默认开启后台摘要。若会话涉及客户资料、内部代码或其他不适合交给模型的内容，首次安装就用 `sh Install.command --local-only`。已安装用户可在齿轮中关闭「使用后台模型」并保存，或运行 `node background.mjs disable`。这会阻止新的自动模型任务，已有摘要保留，已发出的请求无法撤回。此开关不控制 Codex 主对话本身。
 
@@ -13,7 +18,7 @@
 | 「用模型整理本会话的历史主题」，按会话单独开启，默认关闭 | 开启后，摘要任务可附带先前主题和标题示例。另有目录整理任务，每批最多 48 个问题的标题、编号、已有主题，加上历史主题目录和代表标题。目录任务不附原始回答。 | 可能增加输入和调用次数 |
 | 主动在主对话要求重新提炼或补齐 | 通过主对话发送请求，可能提供所选轮次的问答资料。 | 即使后台关闭，主动请求也会使用对话额度 |
 
-插件没有自建的上传服务或使用统计。后台使用本机 [Codex App Server](https://learn.chatgpt.com/docs/app-server) 和现有 ChatGPT 登录，无需另填 API Key。当前后台任务请求的模型为 `gpt-6.1-sol`，取决于账号可用性。插件不直接读取账号密钥。自动任务使用独立的临时会话，检查登录方式、默认服务提供方、只读环境和工具隔离，确认后才提交摘录。若条件不满足，保留本地归纳。模型服务的数据处理仍取决于使用的账号和组织设置。
+插件没有自建的上传服务或使用统计。后台使用本机 Codex App Server <a href="https://learn.chatgpt.com/docs/app-server"><img alt="App Server" src="docs/buttons/external.svg" height="15"></a> 和现有 ChatGPT 登录，无需另填 API Key。当前后台任务请求的模型为 `gpt-6.1-sol`，取决于账号可用性。插件不直接读取账号密钥。自动任务使用独立的临时会话，检查登录方式、默认服务提供方、只读环境和工具隔离，确认后才提交摘录。若条件不满足，保留本地归纳。模型服务的数据处理仍取决于使用的账号和组织设置。
 
 自动问答任务会跳过识别出的敏感信息，过滤常见代码块、图片数据、链接、部分本机路径和邮箱。**过滤可能遗漏内部名称、行内代码、个人信息或密钥。** 插件不把原图作为后台请求的附件。对图片的文字描述及引用内容仍可能出现在摘录中。本地模式同样会在本机处理会话。
 

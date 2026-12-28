@@ -2,14 +2,43 @@
   <img src="docs/images/thread-atlas.svg" alt="Thread Atlas — A conversation timeline for Codex" width="100%">
 </p>
 <p align="center">
-  <a href="https://github.com/EliaukoaYoW/Thread-Atlas/archive/refs/heads/main.zip"><strong>下载 ZIP</strong></a> &nbsp; · &nbsp;
-  <a href="#快速安装">快速安装</a> &nbsp; · &nbsp;
-  <a href="#界面预览">界面预览</a> &nbsp; · &nbsp;
-  <a href="PRIVACY.md">隐私与用量</a> &nbsp; · &nbsp;
-  <a href="README.md">English</a>
+  <a href="https://github.com/EliaukoaYoW/Thread-Atlas/releases/latest/download/thread-atlas.zip"><img alt="下载 ZIP" src="docs/buttons/zip-zh.svg" height="31"></a>
+  <a href="https://github.com/EliaukoaYoW/Thread-Atlas/releases"><img alt="版本记录" src="docs/buttons/releases-zh.svg" height="31"></a>
+  <a href="README.md"><img alt="English" src="docs/buttons/language-zh.svg" height="31"></a>
 </p>
 
 **Thread Atlas 对话时间线**把 Codex 长对话中围绕同一问题的多轮讨论归到一起。几天后再打开项目，你仍能看清试过哪些办法、为什么改了方案，以及哪些结果已经验证。
+
+## 交给 Codex 安装
+
+点击代码块右上角的复制按钮，粘贴到 Codex 对话中发送。
+
+```text
+请安装 timeline@thread-atlas。
+从 GitHub 的 EliaukoaYoW/Thread-Atlas
+最新 Release 下载 thread-atlas.zip
+和 thread-atlas.zip.sha256。
+校验通过后解压，在 Thread-Atlas 目录
+执行 sh Install.command </dev/null
+并确认插件已启用。
+```
+
+安装完成后，在本地会话右侧新建标签页，选择 **对话时间线**。
+
+全新安装默认开启后台摘要。面板可见且对话空闲时，插件会使用你的 ChatGPT 账号额度整理问答摘录。只想在本机归纳时，请在上面的指令中把安装命令改为 `sh Install.command --local-only </dev/null`。
+
+<details>
+<summary><strong>手动安装或更新</strong></summary>
+
+下载最新 Release 中的 `thread-atlas.zip`，完整解压后双击 **Install.command**。更新时请先关闭时间线面板，保留已安装的插件和现有数据。无需下载源代码。
+
+<p align="center">
+  <a href="https://github.com/EliaukoaYoW/Thread-Atlas/releases/latest/download/thread-atlas.zip"><img alt="下载 ZIP" src="docs/buttons/zip-zh.svg" height="31"></a>
+  <a href="https://github.com/EliaukoaYoW/Thread-Atlas/releases/latest/download/thread-atlas.zip.sha256"><img alt="SHA-256" src="docs/buttons/sha.svg" height="31"></a>
+  <a href="docs/INSTALL.md"><img alt="安装指南" src="docs/buttons/guide-zh.svg" height="31"></a>
+</p>
+
+</details>
 
 <picture>
   <source media="(max-width: 640px)" srcset="docs/images/decision-zh-mobile.svg">
@@ -17,30 +46,6 @@
 </picture>
 
 <p align="center"><sub>示例中的三轮讨论归入同一张卡片，保留了放弃缓存的原因和复测结果。</sub></p>
-
-## 快速安装
-
-**插件标识** &nbsp; `timeline@thread-atlas`
-
-1. [下载 ZIP](https://github.com/EliaukoaYoW/Thread-Atlas/archive/refs/heads/main.zip) 并完整解压。
-2. 双击 **Install.command**。如果只想在本机归纳，请改为在解压目录运行 `sh Install.command --local-only`。
-3. 打开 Codex 本地会话，在右侧新建标签页，选择 **对话时间线**。
-
-全新安装默认启用后台摘要。面板可见且对话空闲时，插件会用现有 ChatGPT 账号的额度整理选中的问答摘录，无需另配 API Key。[查看会发送哪些信息](PRIVACY.md)
-
-<details>
-<summary><strong>通过命令行安装</strong></summary>
-
-如果已配置 Node.js 20.3+ 和支持插件的 Codex CLI，可在解压目录运行以下命令。采用这种方式时，请保留该目录。
-
-```sh
-codex plugin marketplace add "$PWD"
-codex plugin add timeline@thread-atlas
-```
-
-同一份 Codex 配置只选一种安装方式。之前用安装器安装的用户请继续使用安装器更新。
-
-</details>
 
 ## 回到上次讨论的地方
 
@@ -59,15 +64,25 @@ codex plugin add timeline@thread-atlas
   <a href="docs/images/overview.png"><img src="docs/images/overview.png" width="46%" alt="浅色模式下的决策摘要和待跟进事项"></a> &nbsp;
   <a href="docs/images/topics.png"><img src="docs/images/topics.png" width="46%" alt="深色模式下的多主题会话概览"></a>
 </p>
+
+<details>
+<summary><strong>逐轮检索与后台设置</strong></summary>
+
 <p align="center">
-  <a href="docs/images/history.png">逐轮检索</a> &nbsp; · &nbsp;
-  <a href="docs/images/settings.png">后台设置</a>
+  <a href="docs/images/history.png"><img src="docs/images/history.png" width="46%" alt="查看某一轮修订"></a> &nbsp;
+  <a href="docs/images/settings.png"><img src="docs/images/settings.png" width="46%" alt="调整后台摘要设置"></a>
 </p>
+
+</details>
 
 ## 使用前了解
 
 - 使用支持本地会话、侧栏和插件的 **Codex 桌面端**。启动器会查找可用的 Codex CLI 和 Node.js 20.3+。目前仅在 macOS 上完成了验证。
-- 插件在本机保存**摘要和轮次关联**。用模型整理历史主题需按会话单独开启。[查看隐私与用量说明](PRIVACY.md)。
+- 插件在本机保存**摘要和轮次关联**。用模型整理历史主题需按会话单独开启。
 - **自动滚动**需要 macOS 辅助功能权限，并且需要唯一匹配。也可复制定位词后在主对话按 `⌘F` 查找。重要决定请回查原文。
 
-[安装、更新与排查](docs/INSTALL.md) · [查看插件源码](plugins/timeline) · [反馈问题](https://github.com/EliaukoaYoW/Thread-Atlas/issues)
+<p align="center">
+  <a href="docs/INSTALL.md"><img alt="安装指南" src="docs/buttons/guide-zh.svg" height="31"></a>
+  <a href="PRIVACY.md"><img alt="隐私与额度" src="docs/buttons/privacy-zh.svg" height="31"></a>
+  <a href="https://github.com/EliaukoaYoW/Thread-Atlas/issues"><img alt="反馈问题" src="docs/buttons/issue-zh.svg" height="31"></a>
+</p>

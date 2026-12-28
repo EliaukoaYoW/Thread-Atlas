@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="110" height="36" viewBox="0 0 110 36" role="img" aria-label="SHA-256">
+  <style>@media (prefers-color-scheme: dark){rect{fill:#172329;stroke:#38484e}g{color:#e3eeeb}}</style>
+  <rect x=".5" y=".5" width="109" height="35" rx="10" fill="#f6f8fa" stroke="#d0d9dc"/>
+  <g color="#1c3035">
+    <g transform="translate(14 10) scale(.667)" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 6 21M18 3l-4 18M4 9h17M3 15h17"/></g>
+    <text x="67" y="23" text-anchor="middle" fill="currentColor" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,'PingFang SC','Noto Sans CJK SC',sans-serif" font-size="14" font-weight="600">SHA-256</text>
+  </g>
+</svg>

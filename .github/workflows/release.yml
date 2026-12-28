@@ -1,0 +1,51 @@
+name: Publish Thread Atlas
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.event.created && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Validate version and run tests
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./plugins/timeline/plugin.json').version")
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Tag must match plugin version v$version"
+            exit 1
+          fi
+          npm test
+      - name: Build and check the installable archive
+        run: |
+          set -euo pipefail
+          npm run release
+          cd dist
+          sha256sum --check thread-atlas.zip.sha256
+          unzip -tq thread-atlas.zip
+          unzip -q thread-atlas.zip -d "$RUNNER_TEMP/verify"
+          cd "$RUNNER_TEMP/verify/Thread-Atlas"
+          test -x Install.command
+          test -f .agents/plugins/marketplace.json
+          sh -n Install.command
+          node --check install.mjs
+      - name: Publish the ZIP and its SHA-256 checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Thread Atlas $GITHUB_REF_NAME" \
+            --notes-file .github/release-notes.md \
+            dist/thread-atlas.zip dist/thread-atlas.zip.sha256

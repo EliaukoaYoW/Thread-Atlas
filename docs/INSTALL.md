@@ -1,15 +1,62 @@
 # 安装对话时间线 · Install Thread Timeline
 
-[English README](../README.md) · [中文介绍](../README.zh-CN.md) · [English instructions](#english) · [隐私与用量 / Privacy](../PRIVACY.md)
+<p>
+  <a href="../README.md"><img alt="Thread Atlas" src="../docs/buttons/home.svg" height="31"></a>
+  <a href="../README.zh-CN.md"><img alt="简体中文" src="../docs/buttons/language.svg" height="31"></a>
+  <a href="#english"><img alt="English" src="../docs/buttons/language-zh.svg" height="31"></a>
+  <a href="../PRIVACY.md"><img alt="隐私与额度" src="../docs/buttons/privacy-zh.svg" height="31"></a>
+</p>
 
-[下载 Thread Atlas](https://github.com/EliaukoaYoW/Thread-Atlas/archive/refs/heads/main.zip) · `timeline@thread-atlas`
+## 交给 Codex 安装
 
-## macOS 快速安装
+将下方指令复制到 Codex 对话中发送。想从首次使用就只在本机归纳，可将命令替换为 `sh Install.command --local-only </dev/null`。
+
+```text
+请安装 timeline@thread-atlas。
+从 GitHub 的 EliaukoaYoW/Thread-Atlas
+最新 Release 下载 thread-atlas.zip
+和 thread-atlas.zip.sha256。
+校验通过后解压，在 Thread-Atlas 目录
+执行 sh Install.command </dev/null
+并确认插件已启用。
+```
+
+<details>
+<summary><strong>查看可直接执行的 macOS 安装命令</strong></summary>
+
+```sh
+(
+  set -eu
+  dir=$(mktemp -d)
+  trap 'rm -rf "$dir"' EXIT
+  cd "$dir"
+  url=https://github.com/EliaukoaYoW/Thread-Atlas/releases/latest/download
+  for file in thread-atlas.zip thread-atlas.zip.sha256; do
+    curl -fsSL --proto '=https' "$url/$file" -o "$file"
+  done
+  shasum -a 256 -c thread-atlas.zip.sha256
+  unzip -q thread-atlas.zip
+  cd Thread-Atlas
+  sh Install.command </dev/null
+)
+```
+
+</details>
+
+## macOS 手动安装
+
+<p align="center">
+  <a href="https://github.com/EliaukoaYoW/Thread-Atlas/releases/latest/download/thread-atlas.zip"><img alt="下载 ZIP" src="../docs/buttons/zip-zh.svg" height="31"></a>
+  <a href="https://github.com/EliaukoaYoW/Thread-Atlas/releases/latest/download/thread-atlas.zip.sha256"><img alt="SHA-256" src="../docs/buttons/sha.svg" height="31"></a>
+  <a href="https://github.com/EliaukoaYoW/Thread-Atlas/releases"><img alt="版本记录" src="../docs/buttons/releases-zh.svg" height="31"></a>
+</p>
+
+请下载 Release 附件中的 `thread-atlas.zip` 与 `thread-atlas.zip.sha256`。两者放在同一个目录后，可在该目录运行 `shasum -a 256 -c thread-atlas.zip.sha256`。看到 `thread-atlas.zip: OK` 后再解压。若校验失败，请停止安装并重新下载这两个文件。
 
 准备好能打开本地会话、支持插件和侧栏的 Codex 桌面客户端。安装器优先使用电脑上已有的程序。需要 Node.js 20.3+ 和支持 `codex plugin` 的 CLI，桌面客户端带有兼容版本时可以直接用。
 
 1. **完整解压 ZIP**。保留同目录下的 `plugins` 和隐藏的 `.agents` 文件夹。无需安装 Git、登录 GitHub 或运行 `npm install`。
-2. **选好首次使用方式**。全新安装默认在面板可见、对话空闲时用已登录的 ChatGPT 账号整理问答摘录，会占用额度。[先了解哪些内容会交给模型](../PRIVACY.md)。
+2. **选好首次使用方式**。全新安装默认在面板可见、对话空闲时用已登录的 ChatGPT 账号整理问答摘录，会占用额度。请先阅读隐私说明。
    - 想自动整理，双击 **Install.command**。
    - 想从首次打开就仅在本机归纳，在解压目录打开终端，执行 `sh Install.command --local-only`。
 3. 看到 **✓ 已安装并启用** 后按回车。打开已有的本地长对话，在右侧新建标签页，选 **对话时间线**。也可以在输入框键入 `@` 选中插件，发送「打开当前会话的对话时间线」。发送消息会像正常对话一样使用模型。
@@ -27,8 +74,8 @@
 
 | 现象 | 处理办法 |
 | --- | --- |
-| 系统无法验证下载的脚本 | 发行包未签名。核对下载来源及脚本内容。若随包提供了 SHA-256 文件，请一并核验。确认可信后可在解压目录运行 `sh Install.command`。请保留系统安全保护。 |
-| 找不到 Node.js | 安装 [Node.js](https://nodejs.org/) 20.3 或更新版本后重试。 |
+| 系统无法验证下载的脚本 | 发行包未签名。核对下载来源及脚本内容。请先核对同一 Release 附带的 SHA-256 文件。确认可信后可在解压目录运行 `sh Install.command`。请保留系统安全保护。 |
+| 找不到 Node.js | 安装 Node.js 20.3 或更新版本后重试。 <a href="https://nodejs.org/"><img alt="Node.js" src="buttons/external.svg" height="15"></a> |
 | 找不到 CLI 或命令不兼容 | 更新桌面端或 CLI。若装在自定义目录，可按下方示例指定实际可执行文件。 |
 | 提示市场已绑定其他来源或检测到旧版 | 从原市场更新。避免同时安装两份同名服务。 |
 | 已安装但没有入口 | 确认安装和客户端使用同一用户及 `CODEX_HOME`。检查插件是否已启用，重开侧栏标签页，仍未出现时重启桌面客户端。 |
@@ -56,7 +103,7 @@ node background.mjs enable
 
 - 从相同来源解压新版，再运行安装器即可**更新**。常规重装保留原来的开关，`--local-only` 会明确关闭。手动注册源码目录的用户请继续从原市场更新。
 - **从 0.27.0 升级**时，请先关闭所有时间线面板，保留启用状态的旧插件，直接运行新版安装器。它会将原安装器管理的旧标识迁移到 `timeline@thread-atlas`，保留原数据并复制摘要和设置。完成后重开面板。手动注册的市场和开发版不参与自动迁移。
-- **验证或卸载**。在已配置 `codex` 的终端运行下列命令。第一组仅查看，第二组卸载。移除市场前请确认它只用于此插件。若要清除本地摘要，请先按[隐私说明](../PRIVACY.md)记下专用数据目录。
+- **验证或卸载**。在已配置 `codex` 的终端运行下列命令。第一组仅查看，第二组卸载。移除市场前请确认它只用于此插件。若要清除本地摘要，请先按隐私说明记下专用数据目录。
 
 ```sh
 MARKET="$(node -p "require('./.agents/plugins/marketplace.json').name")"
@@ -68,16 +115,37 @@ codex plugin remove timeline@thread-atlas
 codex plugin marketplace remove "$MARKET"
 ```
 
-若只装有桌面端，可在插件设置中卸载。卸载后还可删除安装器管理的对应市场副本。关于本地市场的目录结构，见 [OpenAI 插件打包文档](https://developers.openai.com/plugins/build/plugins)。
+若只装有桌面端，可在插件设置中卸载。卸载后还可删除安装器管理的对应市场副本。关于本地市场的目录结构，可参考 OpenAI 插件打包文档。<a href="https://developers.openai.com/plugins/build/plugins"><img alt="OpenAI" src="buttons/external.svg" height="15"></a>
 
 ## English
 
+<p align="center">
+  <a href="https://github.com/EliaukoaYoW/Thread-Atlas/releases/latest/download/thread-atlas.zip"><img alt="Download ZIP" src="../docs/buttons/zip.svg" height="31"></a>
+  <a href="https://github.com/EliaukoaYoW/Thread-Atlas/releases/latest/download/thread-atlas.zip.sha256"><img alt="SHA-256" src="../docs/buttons/sha.svg" height="31"></a>
+  <a href="https://github.com/EliaukoaYoW/Thread-Atlas/releases"><img alt="Releases" src="../docs/buttons/releases.svg" height="31"></a>
+</p>
+
+Copy this request into Codex, or follow the manual steps below.
+
+```text
+Install timeline@thread-atlas.
+Use the latest GitHub release from
+EliaukoaYoW/Thread-Atlas. Verify
+thread-atlas.zip against its .sha256
+file before extracting it. Inside
+Thread-Atlas, run
+sh Install.command </dev/null
+and confirm the plugin is enabled.
+```
+
 1. Use a Codex desktop build that supports local chats, plugins and side panels. You need Node.js 20.3+ and a Codex CLI with plugin support. The launcher can use bundled versions on macOS.
-2. Extract the entire archive, including the hidden `.agents` directory. Check the source and any supplied checksum before running the unsigned launcher. No GitHub account, administrator rights or dependency download is required.
-3. **Choose your privacy setting before opening the panel.** New installations send selected excerpts to the model using your ChatGPT sign-in and allowance when the panel is visible and the chat is idle. See [Privacy](../PRIVACY.md#english). Double-click **Install.command** for that default, or run `sh Install.command --local-only` in the extracted directory to start with local summaries only. With Node on PATH, `node install.mjs` accepts the same flag.
+2. Download `thread-atlas.zip` and `thread-atlas.zip.sha256` from the same release. In the download folder, run `shasum -a 256 -c thread-atlas.zip.sha256`. Only extract the ZIP if the checksum matches. Keep the hidden `.agents` directory. The launcher is unsigned. No GitHub account, administrator rights or dependency download is required.
+3. **Choose your privacy setting before opening the panel.** New installations send selected excerpts to the model using your ChatGPT sign-in and allowance when the panel is visible and the chat is idle. Double-click **Install.command** for that default, or run `sh Install.command --local-only` in the extracted directory to start with local summaries only. With Node on PATH, `node install.mjs` accepts the same flag.
 4. After **Installed and enabled** appears, open a local chat and select **对话时间线** in a new side tab. Search with `/` or type `#4` for turn four. The gear controls background summaries across local chats. Model-based topic grouping is opt-in per chat.
 5. For a custom CLI, prefix the Node commands with `CODEX_BINARY="/absolute/path/to/codex"`. If the panel is missing, check the active Codex profile, reopen the tab and restart the desktop app if needed. Automatic scrolling requires macOS and optional Accessibility access.
 6. A standard installation checks tool isolation in a blank temporary profile, without starting a model turn. Local-only installation skips the check. If you see **Background isolation unconfirmed**, local summaries still work. Update the CLI or select a compatible one. Account and model access are checked separately at runtime.
-7. To upgrade from 0.27.0, close timeline panels, leave the old plugin installed and enabled, and rerun the installer. It migrates installer-managed copies to `timeline@thread-atlas`, copies summaries and preferences, and retains the old data. Existing settings persist. If a marketplace is already registered from another source, update there. To uninstall, use plugin settings or the CLI commands above, removing the marketplace only if dedicated to this plugin. See the [data removal steps](../PRIVACY.md#english) before uninstalling.
+7. To upgrade from 0.27.0, close timeline panels, leave the old plugin installed and enabled, and rerun the installer. It migrates installer-managed copies to `timeline@thread-atlas`, copies summaries and preferences, and retains the old data. Existing settings persist. If a marketplace is already registered from another source, update there. To uninstall, use plugin settings or the CLI commands above, removing the marketplace only if dedicated to this plugin. Read the privacy guide for data removal steps before uninstalling.
 
 The installer stores a managed copy under `$CODEX_HOME/timeline-install/<market>`. You can move the extracted files after installation. Desktop integration has been tested on macOS only.
+
+<p><a href="../PRIVACY.md#english"><img alt="Privacy" src="../docs/buttons/privacy.svg" height="31"></a></p>

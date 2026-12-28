@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="148" height="36" viewBox="0 0 148 36" role="img" aria-label="Download ZIP">
+  <rect x=".5" y=".5" width="147" height="35" rx="10" fill="#5be7b5" stroke="#40cb9b"/>
+  <g color="#103429">
+    <g transform="translate(14 10) scale(.667)" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></g>
+    <text x="86" y="23" text-anchor="middle" fill="currentColor" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,'PingFang SC','Noto Sans CJK SC',sans-serif" font-size="14" font-weight="600">Download ZIP</text>
+  </g>
+</svg>

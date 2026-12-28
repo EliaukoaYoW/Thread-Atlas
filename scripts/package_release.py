@@ -22,6 +22,9 @@ FILES = ["Install.command", "install.mjs", "background.mjs", "README.md", "READM
 FILES += ["docs/images/" + name + ".png" for name in ("overview", "history", "topics", "settings")]
 FILES += ["docs/images/" + name + ".svg" for name in (
     "thread-atlas", "decision", "decision-mobile", "decision-zh", "decision-zh-mobile")]
+FILES += ["docs/buttons/" + name + ".svg" for name in (
+    "external", "home", "sha", "zip", "zip-zh", "releases", "releases-zh",
+    "language", "language-zh", "guide", "guide-zh", "issue", "issue-zh", "privacy", "privacy-zh")]
 FILES += [PLUGIN + "/" + name for name in ASSETS + [m + ".mjs" for m in MODULES]]
 
 
@@ -69,7 +72,8 @@ def main():
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise ValueError("Invalid plugin version")
     args.out.mkdir(parents=True, exist_ok=True)
-    dest = args.out / f"thread-atlas-{version}.zip"
+    # The GitHub release tag carries the version. Keep /releases/latest/download URLs stable.
+    dest = args.out / "thread-atlas.zip"
     with ZipFile(dest, "w") as archive:
         for name in sorted(entries):
             item = ZipInfo("Thread-Atlas/" + name, (2026, 1, 1, 0, 0, 0))
