@@ -1,17 +1,17 @@
 // Offline integration test, run with a real Codex CLI and a packaged release.
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { findCodex } from '../plugins/timeline/codex-cli.mjs';
 
 const temp=realpathSync(mkdtempSync(join(tmpdir(),'atlas-upgrade-')));
 const cli=findCodex(),home=join(temp,'Test profile');
 const archive=resolve(process.argv[2] || 'dist/thread-atlas.zip');
-const zip=readFileSync(archive);
+const update=process.platform==='linux'?join(dirname(archive),'thread-atlas-linux-update.zip'):archive;
+const zip=readFileSync(update);
 const run=(cmd,args)=>execFileSync(cmd,args,{cwd:temp,encoding:'utf8',timeout:60000,stdio:['ignore','pipe','pipe']});
 const json=file=>JSON.parse(readFileSync(file,'utf8'));
 const cache=v=>join(home,'plugins/cache/thread-atlas/timeline',v);
@@ -40,8 +40,8 @@ try {
   globalThis.fetch=async url=>{
     requests.push(url);
     if (url.endsWith('/latest')) return new Response(null,{status:302,headers:{location:'https://github.com/EliaukoaYoW/Thread-Atlas/releases/tag/v'+version}});
-    if (url.endsWith('.sha256')) return new Response(createHash('sha256').update(zip).digest('hex')+'  thread-atlas.zip\n');
-    if (url.endsWith('.zip')) return new Response(zip);
+    if (url.endsWith('/'+basename(update)+'.sha256')) return new Response(readFileSync(update+'.sha256'));
+    if (url.endsWith('/'+basename(update))) return new Response(zip);
     throw Error('Unexpected request');
   };
   assert.equal((await call({settings:{}})).release.current,previous);
@@ -64,6 +64,11 @@ try {
   assert.deepEqual(await attempt(),{status:'installed',version});
   assert.equal(json(marker).version,version);
   assert.deepEqual(readFileSync(join(cache(version),'mcp.json')),config);
+  if (process.platform==='linux') {
+    for (const arch of ['arm64','x64'])
+      assert.throws(()=>readFileSync(join(cache(version),'navigator-'+arch+'.mjs')),{code:'ENOENT'});
+    assert.ok(readFileSync(join(cache(version),'navigator.mjs')).length);
+  }
   assert.equal(data(),target);
   assert.equal(json(prefs).quality,'deep');
   assert.equal(json(join(target,'background.json')).enabled,false);

@@ -116,3 +116,62 @@ test('release downloads verify the pinned version, size, redirect origin and SHA
   await assert.rejects(download(new Response(zip),'https://example.org/'),/校验失败/);
   await assert.rejects(download(new Response(zip,{headers:{'content-length':9000000}})),/校验失败/);
 });
+
+const portableName='thread-atlas-linux-update.zip', fullName='thread-atlas.zip';
+const sample=Buffer.from('release bytes');
+const checksum=name=>new Response(createHash('sha256').update(sample).digest('hex')+'  '+name+'\n');
+test('Linux requests only portable updates, Mac and older releases keep the full installer',async()=>{
+  for(const [platform,version,name] of [['linux','0.31.2',portableName],['linux','0.31.1',fullName],
+     ['darwin','0.31.2',fullName],['win32','0.31.2',fullName]]) {
+    const urls=[];
+    const bytes=await downloadRelease(version,async url=>{
+      urls.push(url);
+      return url.endsWith('.sha256')?checksum(name):new Response(sample);
+    },platform);
+    const prefix=base+'/download/v'+version+'/'+name;
+    assert.deepEqual(urls,[prefix+'.sha256',prefix]);
+    assert.deepEqual(bytes,sample);
+  }
+});
+
+test('only a missing Linux checksum permits looking for the full archive',async()=>{
+  const urls=[];
+  assert.deepEqual(await downloadRelease('0.31.2',async url=>{
+    urls.push(url.split('/').pop());
+    if(url.endsWith(portableName+'.sha256')) return new Response(null,{status:404});
+    return url.endsWith('.sha256')?checksum(fullName):new Response(sample);
+  },'linux'),sample);
+  assert.deepEqual(urls,[portableName+'.sha256',fullName+'.sha256',fullName]);
+  for (const response of [new Response('bad'),redirect('https://example.org/file'),new Response(null,{status:404})]) {
+    const calls=[];
+    await assert.rejects(downloadRelease('0.31.2',async url=>{
+      calls.push(url.split('/').pop());
+      return url.endsWith('.sha256')?checksum(portableName):response;
+    },'linux'),/校验失败/);
+    assert.deepEqual(calls,[portableName+'.sha256',portableName]);
+  }
+  await assert.rejects(downloadRelease('0.31.2',async()=>checksum(fullName),'linux'),/校验失败/);
+});
+
+test('Linux retries a transient failure once per file, keeping the same version and checksum',async()=>{
+  for(const failure of ['offline','timeout','busy']) {
+    let tries=0;
+    const result=await downloadRelease('0.31.2',async(url,{signal})=>{
+      assert.ok(!signal.aborted);
+      if (url.endsWith('.sha256')) return checksum(portableName);
+      assert.equal(url,base+'/download/v0.31.2/'+portableName);
+      if (tries++) return new Response(sample);
+      if (failure==='busy') return new Response(null,{status:503});
+      if (failure==='timeout') throw new DOMException('timeout','TimeoutError');
+      throw new TypeError('offline');
+    },'linux');
+    assert.equal(tries,2);
+    assert.deepEqual(result,sample);
+  }
+  let attempts=0;
+  await assert.rejects(downloadRelease('0.31.2',async()=>{
+    attempts++;
+    throw new DOMException('timeout','TimeoutError');
+  },'linux'),/Linux 下载超时/);
+  assert.equal(attempts,2);
+});

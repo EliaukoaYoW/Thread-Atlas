@@ -35,12 +35,13 @@ export async function stagePlugin(work,zip,next,source) {
     await writeFile(join(folder,name),content,{flag:'wx',mode:0o600});
   }
   const manifest=await json(join(folder,'plugin.json'));
-  for (const arch of ['arm64','x64']) {
-    const asset='navigator-'+arch+'.mjs';
-    if (list.includes(asset) || (await readdir(source)).includes(asset)) {
-      try {await packagedHelper(folder,arch);}
-      catch {fail('新版定位助手缺失或不兼容，已保留当前版本。');}
-    }
+  // The first Linux upgrade from a full installer drops both Mac binaries.
+  // Never accept a partial pair, or strip a Mac installation of its helper.
+  const arches=['arm64','x64'];
+  const hasNative=files=>arches.some(arch=>files.includes('navigator-'+arch+'.mjs'));
+  if (hasNative(list) || (process.platform!=='linux' && hasNative(await readdir(source)))) {
+    try {for (const arch of arches) await packagedHelper(folder,arch);}
+    catch {fail('新版定位助手缺失或不兼容，已保留当前版本。');}
   }
   const config=await readFile(join(source,'mcp.json'));
   const portable=JSON.parse(config);

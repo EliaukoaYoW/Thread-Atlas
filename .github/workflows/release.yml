@@ -45,22 +45,29 @@ jobs:
             exit 0
           fi
           git merge-base --is-ancestor "refs/tags/$tag" HEAD
+          if [[ "$GITHUB_REF_TYPE" == branch && "$(git rev-parse HEAD)" == "$(git rev-parse "refs/tags/$tag^{commit}")" ]]; then
+            echo "Let the tag push publish this commit."
+            exit 0
+          fi
           git checkout --detach "refs/tags/$tag"
           test "$tag" = "v$(node -p "require('./plugins/timeline/plugin.json').version")"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Verify first-use enrollment, restart and disconnect with an isolated Linux profile
         run: |
-          node --test test/managed-navigation.test.mjs test/navigator.test.mjs
-          node navigator/tests/linux.mjs
+          node --test test/managed-navigation.test.mjs test/navigator.test.mjs test/updates.test.mjs
+          npm run release
+          (cd dist && sha256sum -c thread-atlas-linux-update.zip.sha256)
+          unzip -q dist/thread-atlas-linux-update.zip -d "$RUNNER_TEMP/linux-update"
+          node navigator/tests/linux.mjs "$RUNNER_TEMP/linux-update/Thread-Atlas/plugins/timeline"
   release:
     needs: linux
     if: needs.linux.outputs.tag
     permissions:
       contents: write
     concurrency: thread-atlas-release-${{ needs.linux.outputs.tag }}
-    # A repair build can use the Intel queue. Both images build both targets.
-    runs-on: ${{ github.ref_type == 'tag' && 'macos-15' || 'macos-26-intel' }}
+    # Cross-compile both Mac architectures on the same runner.
+    runs-on: macos-26-intel
     timeout-minutes: 10
     env:
       TAG: ${{ needs.linux.outputs.tag }}
@@ -91,6 +98,8 @@ jobs:
           npm run release -- --require-navigator
           cd dist
           shasum -a 256 -c thread-atlas.zip.sha256
+          shasum -a 256 -c thread-atlas-linux-update.zip.sha256
+          unzip -tq thread-atlas-linux-update.zip
           unzip -tq thread-atlas.zip
           unzip -q thread-atlas.zip -d "$RUNNER_TEMP/verify"
           cd "$RUNNER_TEMP/verify/Thread-Atlas"
@@ -112,4 +121,5 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Thread Atlas $TAG" \
             --notes-file .github/release-notes.md \
-            dist/thread-atlas.zip dist/thread-atlas.zip.sha256
+            dist/thread-atlas.zip dist/thread-atlas.zip.sha256 \
+            dist/thread-atlas-linux-update.zip dist/thread-atlas-linux-update.zip.sha256

@@ -76,6 +76,8 @@
 2. 点 **检查更新** 查询 GitHub 最新正式版。打开面板、刷新时间线和后台摘要都不会触发版本查询。
 3. 通过安装包安装的正式版发现新版后，点 **更新至 v…** 确认。插件会下载指定版本，核对 SHA-256 和启动配置，再通过 Codex CLI 更新。已有摘要、后台设置和 CLI 路径会保留。如果面板仍显示旧版，请重新打开时间线。
 
+装好 v0.31.2 后，Linux 面板优先下载约 180 KB 的 `thread-atlas-linux-update.zip`。它只包含插件文件，没有安装脚本。手动安装请使用 `thread-atlas.zip`。从 v0.31.1 或更早版升级时，旧更新器仍会下载完整包。如果服务器直连下载超时，请在能访问 GitHub 的终端校验并解压完整包，在目标服务器运行安装脚本。Mac v0.31.1 可继续用于远程定位。
+
 v0.29.0 之前的版本需要先用安装包升级一次。开发版、手动注册的市场和需要更换启动配置的版本请通过原安装来源更新。面板内安装需要能访问 GitHub，并能运行 Codex CLI 和 `/usr/bin/unzip`。
 
 ## 常见情况
@@ -138,6 +140,8 @@ codex plugin marketplace remove "$MARKET"
 ## English
 
 **Check for updates.** Starting with v0.29.0, open the gear menu, verify the platform below the version, then choose **检查更新**. A remote Linux session checks the server copy. Checking is manual. For installer-managed releases, choose **更新至 v…** to confirm the exact version. The plugin verifies the ZIP against its SHA-256 file, checks launcher compatibility and updates via Codex CLI while retaining summaries, preferences and CLI paths. Reopen the panel if the version stays unchanged.
+
+After you install v0.31.2, Linux in-panel updates prefer the smaller `thread-atlas-linux-update.zip` (about 180 KB). It contains plugin files only. Use `thread-atlas.zip` for manual installation. Older updaters still download the full archive. If that transfer times out, verify and extract the full ZIP in a terminal with GitHub access, then run the installer on the target host. Mac v0.31.1 remains compatible.
 
 In-panel installation needs GitHub access, Codex CLI and `/usr/bin/unzip`. For earlier versions or launcher changes, rerun the installer. Development builds and manually registered marketplaces should be updated from their own source.
 

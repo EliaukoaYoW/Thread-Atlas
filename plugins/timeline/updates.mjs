@@ -17,7 +17,7 @@ export function compareVersions(a,b) {
   return 0;
 }
 
-async function bytes(response,limit) {
+async function bytes(response,limit,onProgress) {
   if (response.status!==200 || !response.body || Number(response.headers.get('content-length'))>limit) {
     await response.body?.cancel();
     throw Error(assetError);
@@ -27,6 +27,7 @@ async function bytes(response,limit) {
   for await (const chunk of response.body) {
     size+=chunk.length;
     if (size>limit) throw Error(assetError);
+    if (chunk.length) onProgress?.();
     chunks.push(chunk);
   }
   return Buffer.concat(chunks,size);
@@ -66,31 +67,67 @@ export async function latestVersion(request=fetch) {
   throw Error(limited?'GitHub 暂时限制了访问，请稍后重试。':networkError);
 }
 
-export async function downloadRelease(version,request=fetch) {
+export async function downloadRelease(version,request=fetch,platform=process.platform) {
   if (!numeric.test(version)) throw Error(assetError);
-  const signal=AbortSignal.timeout(25000);
-  // Pin both assets to the confirmed tag even if /latest changes mid-download.
-  async function download(name,limit) {
+  const linux=platform==='linux' && compareVersions(version,'0.31.2')>=0;
+  // Stay inside the panel's 120 s install timeout, leaving time for the CLI.
+  const deadline=AbortSignal.timeout(linux?55000:25000);
+  async function receive(name,limit,signal,progress) {
     const options={redirect:'manual',signal};
     let response=await request(releases+'/download/v'+version+'/'+name,options);
+    if (linux && name==='thread-atlas-linux-update.zip.sha256' && response.status===404) {
+      await response.body?.cancel();
+      return null;
+    }
     if ([302,303,307,308].includes(response.status)) {
       await response.body?.cancel();
       const url=new URL(response.headers.get('location'));
       if (!['https://release-assets.githubusercontent.com','https://objects.githubusercontent.com'].includes(url.origin) ||
           url.username || url.password) throw Error(assetError);
+      progress?.();
       response=await request(url,options);
     }
-    return bytes(response,limit);
+    if (linux && (response.status===408 || response.status>=500)) {
+      await response.body?.cancel();
+      throw Error('temporary');
+    }
+    progress?.();
+    return bytes(response,limit,progress);
+  }
+  // Retry a stalled or interrupted Linux transfer once. The same deadline
+  // covers both files, retries and redirects. Never retry an integrity error.
+  async function download(name,limit) {
+    if (!linux) return receive(name,limit,deadline);
+    for (let attempt=0;;attempt++) {
+      const idle=new AbortController();
+      const timer=setTimeout(()=>idle.abort(),18000);
+      timer.unref();
+      try {
+        return await receive(name,limit,AbortSignal.any([deadline,idle.signal]),()=>timer.refresh());
+      } catch (error) {
+        if (deadline.aborted || attempt || error.message===assetError) throw error;
+      } finally {clearTimeout(timer);}
+    }
   }
   try {
-    const sum=await download('thread-atlas.zip.sha256',256);
-    const digest=/^([0-9a-f]{64}) [ *]thread-atlas\.zip\r?\n?$/i.exec(sum.toString('utf8'))?.[1];
-    if (!digest) throw Error(assetError);
-    const zip=await download('thread-atlas.zip',8*1024*1024);
+    let name=linux?'thread-atlas-linux-update.zip':'thread-atlas.zip';
+    let sum=await download(name+'.sha256',256);
+    // Only an absent optional checksum can select the full installer.
+    if (sum===null) {
+      name='thread-atlas.zip';
+      sum=await download(name+'.sha256',256);
+    }
+    const match=/^([0-9a-f]{64}) [ *]([a-z-]+\.zip)\r?\n?$/i.exec(sum.toString('utf8'));
+    if (!match || match[2]!==name) throw Error(assetError);
+    const digest=match[1];
+    const zip=await download(name,8*1024*1024);
     if (createHash('sha256').update(zip).digest('hex')!==digest.toLowerCase()) throw Error(assetError);
     return zip;
   } catch (error) {
-    throw Error(error.message===assetError ? assetError : '下载失败，请重新检查更新。');
+    if (error.message===assetError) throw error;
+    if (linux && (deadline.aborted || ['AbortError','TimeoutError'].includes(error.name)))
+      throw Error('Linux 下载超时，仍保留原版本。请检查服务器到 GitHub 发布附件的连接后重试。');
+    throw Error('下载失败，请重新检查更新。');
   }
 }
 

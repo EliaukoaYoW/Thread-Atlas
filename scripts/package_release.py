@@ -82,18 +82,7 @@ def contents(require_navigator=False):
     return entries
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", type=Path, default=ROOT / "dist")
-    parser.add_argument("--require-navigator", action="store_true")
-    args = parser.parse_args()
-    entries = contents(args.require_navigator)
-    version = json.loads(entries[PLUGIN + "/plugin.json"])["version"]
-    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
-        raise ValueError("Invalid plugin version")
-    args.out.mkdir(parents=True, exist_ok=True)
-    # The GitHub release tag carries the version. Keep /releases/latest/download URLs stable.
-    dest = args.out / "thread-atlas.zip"
+def write_archive(dest, entries):
     with ZipFile(dest, "w") as archive:
         for name in sorted(entries):
             item = ZipInfo("Thread-Atlas/" + name, (2026, 1, 1, 0, 0, 0))
@@ -104,6 +93,23 @@ def main():
     dest.with_suffix(".zip.sha256").write_text(f"{digest}  {dest.name}\n", encoding="ascii")
     print(f"{dest}  {len(entries)} files  {dest.stat().st_size} bytes  {MARKET}")
     print("SHA-256", digest)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, default=ROOT / "dist")
+    parser.add_argument("--require-navigator", action="store_true")
+    args = parser.parse_args()
+    entries = contents(args.require_navigator)
+    version = json.loads(entries[PLUGIN + "/plugin.json"])["version"]
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise ValueError("Invalid plugin version")
+    args.out.mkdir(parents=True, exist_ok=True)
+    # Keep the full installer URL stable for older clients. The Linux updater
+    # only needs the portable plugin files, before native assets are appended.
+    write_archive(args.out / "thread-atlas.zip", entries)
+    portable = {name: entries[name] for name in FILES if name.startswith(PLUGIN + "/")}
+    write_archive(args.out / "thread-atlas-linux-update.zip", portable)
 
 
 if __name__ == "__main__":

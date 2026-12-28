@@ -20,7 +20,7 @@ try {
   if (archive) run('unzip',['-q',resolve(archive)]);
   else {
     run('python3',[resolve('scripts/package_release.py'),'--out',temp]);
-    run('unzip',['-q',readdirSync(temp).find(file=>file.endsWith('.zip'))]);
+    run('unzip',['-q','thread-atlas.zip']);
   }
   const dir=join(temp,'解压 目录');
   renameSync(join(temp,'Thread-Atlas'),dir);

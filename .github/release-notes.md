@@ -1,8 +1,8 @@
-## What's new in v0.31.1
+## What's new in v0.31.2
 
-- **Click a turn in a Linux workspace to jump to the message on Mac.** Update both machines and open a local timeline once. Grant macOS Accessibility access if needed. Use this feature only with servers you trust.
-- The first verified jump pins that server profile’s public key. Future chats reuse it. Changed or revoked keys require explicit confirmation. If a change is unexpected, cancel and use manual search.
-- The bundled Mac helper starts with the local plugin and respects your off switch. No login item, listening port, extra SSH connection or Find window. Revoke individual servers in local settings or disconnect all Macs in the Linux panel.
+- **Smaller updates for Linux workspaces.** Once v0.31.2 is installed, the Linux updater downloads only the plugin files, about 180 KB. It skips the two Mac binaries and screenshots, retries interrupted downloads once and verifies SHA-256 before installation.
+- **Upgrading from v0.31.1 or earlier?** Your current updater still downloads the full archive. If it times out, install the full `thread-atlas.zip` on the Linux host once. The `thread-atlas-linux-update.zip` asset is for the in-panel updater only.
+- Mac users can keep v0.31.1. Remote navigation and the Mac helper protocol are unchanged.
 
 For installer-managed versions from v0.29.0 onward, open timeline settings in a chat on the target host, choose **检查更新**, and confirm the upgrade. For older versions, run the installer on that host.
 
@@ -25,11 +25,11 @@ For manual installation on macOS, download **thread-atlas.zip** under Assets. Ch
 
 New installations use your ChatGPT allowance to summarize selected conversation excerpts. For local summaries only, use `sh Install.command --local-only`.
 
-## v0.31.1 更新内容
+## v0.31.2 更新内容
 
-- **Mac 上直接定位 Linux 会话**。两端都更新后，在 Mac 打开一次本地时间线。按需授权辅助功能，即可在可信的远程时间线中点轮次跳转，不弹出查找框。
-- **首次定位成功后记住服务器**。同一配置的其他会话可沿用信任。密钥变化或撤销信任后需重新确认。来源不明时请取消，改用手动查找。
-- 助手默认随 Mac 本地插件启动，关闭后会记住选择。不添加系统登录项、不监听端口、不另建 SSH 连接。可在 Mac 上撤销单个服务器的信任，或在 Linux 端断开所有 Mac。
+- **Linux 后续更新约 180 KB**。装好 v0.31.2 后，面板只下载运行所需的文件，省去两个 Mac 助手和产品截图。下载中断可自动重试一次，安装前仍校验 SHA-256。
+- **从 v0.31.1 及更早版本升级**时，旧更新器仍会下载完整包。若遇到超时，请在 Linux 服务器上使用完整的 `thread-atlas.zip` 升级一次。`thread-atlas-linux-update.zip` 仅供面板内更新使用。
+- Mac 可继续使用 v0.31.1。远程定位功能和助手协议保持不变。
 
 通过安装包安装的 v0.29.0 及以上版本，可在对应环境的时间线设置中点 **检查更新** 并确认升级。更早版本请在运行插件的设备上使用安装包升级。
 
