@@ -38,12 +38,12 @@ const uncode=text=>text.replace(/(^|[^\x60])(\x60{1,2})([^\x60\n]+)\2(?!\x60)/g,
 const plain=text=>unbold(uncode(text));
 // Only remove known formatting. A different sentence or a longer quotation
 // must still fail the whole-bubble check.
-const rendered=text=>plain(text)
+export const rendered=text=>plain(text)
   .replace(/^[ \t]{0,3}(?:>[ \t]?)+(?:[ \t]*)/gm,'')
   .replace(/^[ \t]{0,3}(?:#{1,6}|[-+*]|\d{1,5}[.)])[ \t]+/gm,'')
   .replace(/!?\[([^\]\n]+)\]\((?:https?:\/\/|\/|\.\/)[^()\s]+\)/gi,'$1');
 const visible=text=>rendered(readable(text)).replace(/\s/g,'');
-const bubble=t=>t.question.slice(0,t.firstPromptLength);
+export const bubble=t=>t.question.slice(0,t.firstPromptLength);
 export function chooseAnchor(turns,round,forSearch=false) {
   const t = fullTurn(turns[round-1]);
   if (t.pending || skipRecording(t.question) || unsafe.test(t.question) || unsafe.test(t.answer)) return null;
@@ -155,10 +155,13 @@ function directionGuide(turns,round) {
 // The process reading the transcript can be on a different machine from
 // the desktop. A Linux process cannot operate the Mac accessibility tree.
 export const searchOnly=process.platform==='linux';
-export async function locateRound(id,turns,{round,key,begin},reveal=searchOnly ? null : locator.reveal) {
+export function validateLink(id,turns,{round,key}) {
   const t = turns[round-1];
   if (!Number.isSafeInteger(round) || !t || key!==keyFor(id,round,t))
     throw new Error('轮次已变化，请刷新时间线。');
+}
+export async function locateRound(id,turns,{round,key,begin},reveal=searchOnly ? null : locator.reveal) {
+  validateLink(id,turns,{round,key});
   const anchor = chooseAnchor(turns,round,reveal===null);
   if (!anchor) return {status:'no-phrase'};
   if (!anchor.question && !anchor.distinct) return {status:'ambiguous',phrase:anchor.phrase};

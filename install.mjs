@@ -8,6 +8,7 @@ import { homedir, tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findCodex, workerEnv, workerArgs, threadOptions, confirmsIsolation } from './plugins/timeline/codex-cli.mjs';
+import { packagedHelper,removeAssistant } from './plugins/timeline/desktop-assistant.mjs';
 
 const root=fileURLToPath(new URL('.',import.meta.url));
 const plugin='timeline';
@@ -99,7 +100,8 @@ async function install() {
   if (major<20 || major===20 && minor<3) throw Error('需要 Node.js 20.3+ / Update Node.js to 20.3 or later.');
   if (!isAbsolute(home)) throw Error('CODEX_HOME must be an absolute path.');
   const localOnly=process.argv[2]==='--local-only';
-  if (process.argv.length>(localOnly ? 3 : 2)) throw Error('Usage: node install.mjs [--local-only]');
+  const uninstall=process.argv[2]==='--uninstall';
+  if (process.argv.length>(localOnly || uninstall ? 3 : 2)) throw Error('Usage: node install.mjs [--local-only|--uninstall]');
   const cli=findCodex();
   const meta=await readJSON(join(root,catalog));
   const name=meta.name;
@@ -111,7 +113,8 @@ async function install() {
   if (manifest.name!==plugin || !/^\d+\.\d+\.\d+$/.test(manifest.version)) throw Error('Invalid release.');
   const id=plugin+'@'+name;
   console.log('对话时间线 / Thread Timeline v'+manifest.version);
-  if (localOnly) console.log('仅在本机归纳 / Local-only summaries');
+  if (uninstall) console.log('卸载插件与定位助手，保留摘要 / Removing plugin and helper, keeping summaries');
+  else if (localOnly) console.log('仅在本机归纳 / Local-only summaries');
   else {
     console.log('首次安装默认开启后台摘要，整理问答摘录会使用账号额度。可在时间线齿轮设置中关闭。');
     console.log('New installs use your Codex allowance to summarize excerpts. You can disable this in settings.');
@@ -136,6 +139,21 @@ async function install() {
   const before=current ? installed() : [];
   const previous=before.find(p=>p.pluginId===id);
   const old=before.find(p=>p.pluginId===legacyId);
+  if (uninstall) {
+    if (!previous || old || !current || before.length!==1 || !(await lstat(target)).isDirectory())
+      throw Error('请从原安装来源卸载。 / Check installation source.');
+    const marker=await readJSON(join(target,'.timeline-install.json'));
+    if (marker.id!==id || marker.version!==previous.version) throw Error('Unrecognized installation.');
+    const dir=await registeredData(cli,name,plugin,previous.version);
+    await removeAssistant(dir);
+    run('remove',id);
+    run('marketplace','remove',name);
+    await rm(target,{recursive:true,force:true});
+    console.log('✓ 已卸载 / Uninstalled '+id);
+    return;
+  }
+  if (process.platform==='darwin' && await exists(join(src,'navigator-'+process.arch+'.mjs')))
+    await packagedHelper(src);
   if ((previous || old)?.version?.localeCompare(manifest.version,'en',{numeric:true})>0)
     throw Error('已安装更新版本。 / A newer version is already installed.');
   await mkdir(parent,{recursive:true,mode:0o700});
@@ -222,6 +240,6 @@ async function install() {
   }
 }
 install().catch(error=>{
-  console.error('安装未完成 / Installation failed',error.stderr?.trim() || error.message);
+  console.error('操作未完成 / Operation failed',error.stderr?.trim() || error.message);
   process.exitCode=1;
 });

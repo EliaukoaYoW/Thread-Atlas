@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, writeFile, realpath, rename, rm } from 'node:
 import { join } from 'node:path';
 import { findCodex } from './codex-cli.mjs';
 import { managed, compareVersions } from './updates.mjs';
+import { packagedHelper } from './desktop-assistant.mjs';
 
 const execute=promisify(execFile);
 const id='timeline@thread-atlas';
@@ -34,6 +35,13 @@ export async function stagePlugin(work,zip,next,source) {
     await writeFile(join(folder,name),content,{flag:'wx',mode:0o600});
   }
   const manifest=await json(join(folder,'plugin.json'));
+  for (const arch of ['arm64','x64']) {
+    const asset='navigator-'+arch+'.mjs';
+    if (list.includes(asset) || (await readdir(source)).includes(asset)) {
+      try {await packagedHelper(folder,arch);}
+      catch {fail('新版定位助手缺失或不兼容，已保留当前版本。');}
+    }
+  }
   const config=await readFile(join(source,'mcp.json'));
   const portable=JSON.parse(config);
   delete portable.mcpServers.timeline.env;

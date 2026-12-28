@@ -1,9 +1,8 @@
-## What's new in v0.30.4
+## What's new in v0.31.1
 
-- **Local Mac chats** use Codex’s built-in user message navigation when available. In narrow windows, the timeline scrolls in steps and waits for gaps in the history to load. Neither path opens Find.
-- **Repeated jumps** recover from temporarily missing or reordered messages. Clicking **重试** immediately retries native navigation. The panel gives more specific feedback if a message is still loading or cannot be verified.
-- **Formatted questions** match more reliably across inline code, lists, quotes and links. Follow-up prompts within a turn are taken into account when choosing a destination.
-- **Mac connected to a Linux server** still uses search when the plugin runs on Linux. Click a turn to copy a search phrase, focus the main chat, then press **⌘F** and **⌘V**. This release does not add automatic scrolling for remote sessions.
+- **Click a turn in a Linux workspace to jump to the message on Mac.** Update both machines and open a local timeline once. Grant macOS Accessibility access if needed. Use this feature only with servers you trust.
+- The first verified jump pins that server profile’s public key. Future chats reuse it. Changed or revoked keys require explicit confirmation. If a change is unexpected, cancel and use manual search.
+- The bundled Mac helper starts with the local plugin and respects your off switch. No login item, listening port, extra SSH connection or Find window. Revoke individual servers in local settings or disconnect all Macs in the Linux panel.
 
 For installer-managed versions from v0.29.0 onward, open timeline settings in a chat on the target host, choose **检查更新**, and confirm the upgrade. For older versions, run the installer on that host.
 
@@ -26,12 +25,11 @@ For manual installation on macOS, download **thread-atlas.zip** under Assets. Ch
 
 New installations use your ChatGPT allowance to summarize selected conversation excerpts. For local summaries only, use `sh Install.command --local-only`.
 
-## v0.30.4 更新内容
+## v0.31.1 更新内容
 
-- **Mac 本机会话**优先使用 Codex 内置的用户消息导航。窄屏下没有可用按钮时，时间线会分段滚动，等待缺失的历史消息加载。两种方式都不会弹出查找框。
-- **连续跳转**时，遇到消息暂时消失或顺序变化会自动重试。点击「重试」可以立即重新尝试原生导航。面板会区分消息仍在加载和无法核对提问等情况。
-- **提问匹配**支持更多行内代码、列表、引用和链接格式。选择跳转位置时会考虑同一轮中的补充输入。
-- **Mac 连接 Linux 服务器**时，如果插件在 Linux 上运行，仍需点轮次复制定位词，点主对话，再按 **⌘F**、**⌘V** 查找。本版暂不支持远程会话自动滚动。
+- **Mac 上直接定位 Linux 会话**。两端都更新后，在 Mac 打开一次本地时间线。按需授权辅助功能，即可在可信的远程时间线中点轮次跳转，不弹出查找框。
+- **首次定位成功后记住服务器**。同一配置的其他会话可沿用信任。密钥变化或撤销信任后需重新确认。来源不明时请取消，改用手动查找。
+- 助手默认随 Mac 本地插件启动，关闭后会记住选择。不添加系统登录项、不监听端口、不另建 SSH 连接。可在 Mac 上撤销单个服务器的信任，或在 Linux 端断开所有 Mac。
 
 通过安装包安装的 v0.29.0 及以上版本，可在对应环境的时间线设置中点 **检查更新** 并确认升级。更早版本请在运行插件的设备上使用安装包升级。
 

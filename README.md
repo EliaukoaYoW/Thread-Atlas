@@ -82,7 +82,7 @@ These examples use sample conversations. Click any image to open it at full size
 
 - Use **Codex desktop** with local chats, plugins and side panels. The installer looks for a compatible CLI and Node.js 20.3+. Only macOS has been tested.
 - **Summaries and turn references** stay on the machine running the plugin. Model grouping of historical topics is opt-in per chat.
-- **Local Mac chats** support automatic scrolling with Accessibility access and a unique match. **Linux workspaces** show a copy icon next to each turn. Click to copy a search phrase, then use Find in the main chat and paste it.
+- **Jump to a turn on Mac** with Accessibility access. For a trusted **Linux workspace**, update both machines to 0.31.1 or later, open a local Mac timeline once and click a turn in the remote timeline. The first verified jump remembers the server. A changed key or revoked trust requires confirmation.
 
 <p align="center">
   <a href="docs/INSTALL.md#english"><img alt="Install guide" src="docs/buttons/guide.svg" height="31"></a>

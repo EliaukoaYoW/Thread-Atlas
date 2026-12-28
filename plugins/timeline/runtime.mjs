@@ -1,8 +1,12 @@
 import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { topicsFor } from './overview.mjs';
 import { inlinePanelIcon } from './icon.mjs';
-import { locateRound, references, searchOnly } from './navigate.mjs';
+import { locateRound, references, searchOnly, validateLink } from './navigate.mjs';
+import { readPair, remoteRoute } from './navigator.mjs';
+import { createAssistant } from './desktop-assistant.mjs';
+import { identityStore } from './remote-identity.mjs';
 import { locator } from './mac-locator.mjs';
 import { fullTurn, historyQuestion, revisionOf, members, selectedTurns, roundLabel } from './turn-data.mjs';
 import { createReader, home, threadId } from './transcript.mjs';
@@ -31,6 +35,17 @@ const resource = { uri, name: '对话时间线', icons, mimeType: 'text/html;pro
 const read = createReader();
 const scheduler = createScheduler();
 const sleep = createSleep({dir:data});
+const identity=searchOnly ? identityStore(data) : null;
+let assistant;
+const local=()=>process.platform==='darwin' ? assistant??=createAssistant(data,{
+  bundled:existsSync(new URL('./navigator-'+process.arch+'.mjs',import.meta.url))
+}) : null;
+const canNavigate=async id=>{
+  if (await readPair(home,id)) return true;
+  const mode=await identity.status().catch(()=>null);
+  return !!(mode?.enabled || mode?.automatic);
+};
+const navigationSettings=()=> (identity || local())?.status().catch(()=>({platform:process.platform,state:'failed'}));
 let reviewOwner;
 const number = { type: 'integer', minimum: 1 };
 const object = (properties, required = Object.keys(properties)) =>
@@ -75,6 +90,8 @@ const tools = [
     inputSchema: object({ revision: { type: 'string' }, force: {type:'boolean'},
       review:{type:'boolean'}, panelBuild:{type:'string',maxLength:96},
       overviewCollapsed:{type:'boolean'}, confirmOverview:{type:'boolean'},
+      assistant:object({action:{type:'string',enum:['status','enable','disable','retry','permission','forget','connect','confirm','disconnect']},
+        publicKey:{type:'string',pattern:'^[a-f0-9]{64}$'},code:{type:'string',maxLength:19}},['action']),
       update:object({action:{type:'string',enum:['check','install']},ticket:{type:'string',maxLength:36}},['action']),
       watch:{type:'string',pattern:'^[a-f0-9]{24}$'}, probe:{type:'boolean'}, release:{type:'boolean'},
       settings:object({values:preferenceSchema,previous:preferenceSchema,enabled:{type:'boolean'},previousEnabled:{type:'boolean'},titleAccess:{type:'boolean'},previousAccess:{type:'boolean'}},[]) }, []), _meta: appOnly
@@ -85,7 +102,7 @@ const tools = [
   },
   {
     name: 'timeline_locate', description: '用户点击轮次时尝试滚动当前窗口到对应消息，无法定位时提供短查找词。',
-    inputSchema: object({ round:number, key:{type:'string'}, begin:{type:'boolean'} },['round','key']), annotations:{...safe,readOnlyHint:false}, _meta: appOnly
+    inputSchema: object({ round:number, key:{type:'string'}, begin:{type:'boolean'}, navigator:{type:'boolean'} },['round','key']), annotations:{...safe,readOnlyHint:false}, _meta: appOnly
   },
   {
     name: 'timeline_context', title: '读取待整理的问答',
@@ -170,6 +187,14 @@ async function call({ name, arguments: args = {}, _meta },view) {
   // Never acknowledge an operation sent by an outdated panel as a successful refresh.
   if (name==='timeline_refresh' && Object.keys(args).some(k=>!Object.hasOwn(tool.inputSchema.properties,k)))
     throw Error('面板已更新，请刷新时间线。');
+  if (name==='timeline_refresh' && Object.hasOwn(args,'assistant')) {
+    const target=identity || local();
+    if (!target || view.stale || args.panelBuild!==view.build || Object.keys(args).length!==2 ||
+        typeof args.assistant?.action!=='string') throw Error('请刷新后再操作定位助手。');
+    const result=args.assistant.action==='status' ? await target.status() : await target.action(args.assistant);
+    if (identity && ['confirm','disconnect'].includes(args.assistant.action)) sleep.clear();
+    return panel('已处理定位设置。',result);
+  }
   // No normal refresh, settings read or summary job can request a release.
   if (name==='timeline_refresh' && Object.hasOwn(args,'update')) {
     if (view.stale || args.panelBuild!==view.build || Object.keys(args).length!==2)
@@ -210,7 +235,7 @@ async function call({ name, arguments: args = {}, _meta },view) {
       if (!next) scheduler.stop();
       sleep.clear();
     }
-    return panel('已读取时间线设置。',{values,defaults,schedules,enabled:await enabled(),titleAccess:await titleAccess(id),release:updates.info});
+    return panel('已读取时间线设置。',{values,defaults,schedules,enabled:await enabled(),titleAccess:await titleAccess(id),release:updates.info,assistant:await navigationSettings()});
   }
   if (name === 'timeline_prepare') return panel('已处理定位准备请求。',{status:await locator.prepare()});
   const force = name === 'timeline_refresh' && args.force === true;
@@ -252,6 +277,11 @@ async function call({ name, arguments: args = {}, _meta },view) {
     return content('已补齐 '+count+' 轮摘要。');
   }
   if (name === 'timeline_locate') {
+    if (searchOnly && args.navigator===true) {
+      validateLink(id,turns,args);
+      const key=await readPair(home,id) || await identity.signer(true);
+      return panel('已处理轮次定位请求。',remoteRoute(id,turns,args,key));
+    }
     const result = await locateRound(id,turns,args);
     return panel('已处理轮次定位请求。',result);
   }
@@ -295,8 +325,9 @@ async function timeline(id,turns,args,{auto,compatible,slot,busy,force}) {
   let source = await sources(id);
   // Invalidate an old grouping once, not on each compatible plugin update.
   const prefs=await preferences();
+  const navigation=searchOnly && (await canNavigate(id) ? 'navigator' : 'search');
   const versionOf=()=>fingerprint(['groups-v14',revisionOf(turns),source,prefs.grouping,
-    ...(searchOnly ? ['search'] : [])]);
+    ...(navigation ? [navigation] : [])]);
   let revision=versionOf();
   let review,showDefault;
   if (auto) {
@@ -320,12 +351,14 @@ async function timeline(id,turns,args,{auto,compatible,slot,busy,force}) {
   const topics=topicsFor(entries.filter(note=>!note.links.some(({round})=>turns[round-1]?.index?.sensitive)));
   return panel('当前会话共 ' + turns.length + ' 轮，归为 ' + entries.length + ' 个问题。', {
     entries, revision, total:turns.length, missing:index.missing.length,review,showDefault,busy,grouping:prefs.grouping,
-    ...(searchOnly && {navigation:'search'}),
+    ...(navigation && {navigation}),
     ...(topics.length && {topics,overviewCollapsed:await readCollapse(id)})
   });
 }
 
 export function dispose() {
+  assistant?.dispose();
+  assistant=undefined;
   sleep.clear();
   reviewOwner=undefined;
   scheduler.stop();
@@ -334,6 +367,9 @@ export function dispose() {
 }
 
 export async function dispatch(method, params, view) {
+  // A local MCP process can be reused across tabs and hot upgrades. The
+  // bundled desktop owner honors a previous opt-out, even on remote-only days.
+  if (!assistant && process.platform==='darwin') void local().sync().catch(()=>{});
   switch (method) {
     case 'initialize': return {
       protocolVersion: ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25'].includes(params.protocolVersion)

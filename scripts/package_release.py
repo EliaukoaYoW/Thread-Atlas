@@ -1,5 +1,6 @@
 """Build an installable local marketplace without developer files or profiles."""
 import argparse
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -11,8 +12,8 @@ PLUGIN = "plugins/timeline"
 CATALOG = ".agents/plugins/marketplace.json"
 MARKET = "thread-atlas"
 MODULES = """
-automatic backfill background-mode codex-cli continuity decision directory focus icon
-lifecycle mac-locator navigate overview preferences review-worker review runtime scheduler
+automatic backfill background-mode codex-cli continuity decision desktop-assistant directory focus icon remote-identity
+lifecycle mac-locator navigate navigator overview pair preferences review-worker review runtime scheduler
 semantics server sleep summary title transcript turn-data updates install-update
 """.split()
 ASSETS = ["plugin.json", "mcp.json", "panel.html", "reveal-mac.js",
@@ -28,7 +29,7 @@ FILES += ["docs/buttons/" + name + ".svg" for name in (
 FILES += [PLUGIN + "/" + name for name in ASSETS + [m + ".mjs" for m in MODULES]]
 
 
-def contents():
+def contents(require_navigator=False):
     entries = {}
     for path in FILES:
         src = ROOT / path
@@ -60,14 +61,33 @@ def contents():
                 rel = target.resolve().relative_to(ROOT).as_posix()
                 if rel not in entries and not any(f.startswith(rel + "/") for f in entries):
                     raise ValueError(f"Missing {name} target: {link}")
+    # Keep the launcher format compatible with the existing allowlisted
+    # updater. These are data modules, parsed as JSON without evaluating JS.
+    for arch, cpu, tag in (("arm64", "arm64", 0x100000C), ("x64", "x86_64", 0x1000007)):
+        src = ROOT / "navigator/build" / ("atlas-navigator-" + cpu)
+        if not src.exists() and not require_navigator:
+            continue
+        if not src.is_file() or src.resolve() != src:
+            raise ValueError("Build macOS helper first: " + cpu)
+        raw = src.read_bytes()
+        if (raw[:4] != b"\xcf\xfa\xed\xfe" or int.from_bytes(raw[4:8], "little") != tag
+                or ("org.thread-atlas.atlas-navigator-" + cpu).encode() not in raw):
+            raise ValueError("Invalid native helper: " + cpu)
+        meta = dict(arch=arch, protocol="atlas-nav-3", sha256=hashlib.sha256(raw).hexdigest(),
+                    payload=base64.b64encode(raw).decode("ascii"))
+        value = ("export default " + json.dumps(meta, separators=(",", ":")) + ";\n").encode()
+        if len(value) >= 1024 * 1024:
+            raise ValueError("Native helper exceeds updater size limit")
+        entries[f"{PLUGIN}/navigator-{arch}.mjs"] = value
     return entries
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / "dist")
+    parser.add_argument("--require-navigator", action="store_true")
     args = parser.parse_args()
-    entries = contents()
+    entries = contents(args.require_navigator)
     version = json.loads(entries[PLUGIN + "/plugin.json"])["version"]
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise ValueError("Invalid plugin version")

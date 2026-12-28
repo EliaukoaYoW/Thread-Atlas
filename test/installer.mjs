@@ -115,6 +115,16 @@ try {
   const active=JSON.parse(run(cli,['plugin','list','--marketplace',market,'--json'])).installed;
   assert.deepEqual(active.map(p=>p.pluginId),[id]);
   console.log('PASS — failed upgrade restored previous installation, then migrated records and opt-out to '+id);
+  save(join(next,'navigator','enabled'),true);
+  save(join(next,'navigator','trust-'+'a'.repeat(64)),{});
+  save(join(next,'navigator','atlas-navigator'),'fixture');
+  save(join(next,'navigator-key.json'),{});
+  assert.ok(launch('--uninstall').includes('Uninstalled'));
+  assert.deepEqual(read(join(next,record)),[{question:'Example issue'}]);
+  assert.equal(read(join(next,'background.json')).enabled,false);
+  assert.ok(!readdirSync(next).some(name=>name.startsWith('navigator')));
+  assert.ok(!JSON.parse(run(cli,['mcp','list','--json'])).some(s=>s.name==='timeline'));
+  console.log('PASS — managed removal clears assistant and trust while keeping summary data');
 } finally {
   rmSync(temp,{recursive:true,force:true});
 }

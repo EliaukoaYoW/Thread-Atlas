@@ -14,8 +14,22 @@ permissions:
 concurrency: thread-atlas-release
 
 jobs:
+  linux:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Verify first-use enrollment, restart and disconnect with an isolated Linux profile
+        run: |
+          node --test test/managed-navigation.test.mjs test/navigator.test.mjs
+          node navigator/tests/linux.mjs
   release:
-    runs-on: ubuntu-24.04
+    needs: linux
+    runs-on: macos-15
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -51,9 +65,15 @@ jobs:
         run: |
           set -euo pipefail
           npm test
-          npm run release
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo test --manifest-path navigator/Cargo.toml --locked --offline
+          ATLAS_TARGET=aarch64-apple-darwin navigator/macos/build.sh --release
+          ATLAS_TARGET=x86_64-apple-darwin navigator/macos/build.sh --release
+          codesign --verify --strict navigator/build/atlas-navigator-arm64
+          codesign --verify --strict navigator/build/atlas-navigator-x86_64
+          npm run release -- --require-navigator
           cd dist
-          sha256sum --check thread-atlas.zip.sha256
+          shasum -a 256 -c thread-atlas.zip.sha256
           unzip -tq thread-atlas.zip
           unzip -q thread-atlas.zip -d "$RUNNER_TEMP/verify"
           cd "$RUNNER_TEMP/verify/Thread-Atlas"
@@ -61,6 +81,7 @@ jobs:
           test -f .agents/plugins/marketplace.json
           sh -n Install.command
           node --check install.mjs
+          node --input-type=module -e "import {packagedHelper} from './plugins/timeline/desktop-assistant.mjs'; for(const arch of ['arm64','x64']) await packagedHelper('./plugins/timeline',arch)"
       - name: Publish the ZIP and its SHA-256 checksum
         if: steps.version.outputs.tag
         env:

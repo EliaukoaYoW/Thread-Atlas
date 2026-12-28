@@ -364,7 +364,17 @@
   #reviewDialog .choices label:has(:focus-visible){outline:2px solid var(--focus)}
   #reviewDialog .choices input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;margin:0}
   #reviewDialog #settingsError{color:var(--warn)}
-  #versionInfo{margin-top:16px;border-top:1px solid var(--line);padding-top:13px}
+  #versionInfo,#assistantInfo{margin-top:16px;border-top:1px solid var(--line);padding-top:13px}
+  #assistantInfo h3{font-size:calc(var(--small) + 1px);font-weight:550;margin:0}
+  #assistantInfo .versionRow{gap:6px}
+  #assistantInfo .devices{margin-top:8px;padding:7px 9px;background:var(--wash);border-radius:9px}
+  #assistantInfo code{font-size:var(--small);font-family:ui-monospace,monospace;letter-spacing:.01em}
+  #assistantInfo button{font-size:var(--small);font-weight:500;padding:5px 9px;border-radius:14px;background:var(--wash)}
+  #assistantInfo button.primary{color:var(--focus);background:color-mix(in srgb,currentColor 9%,transparent)}
+  #assistantInfo button:hover{background:var(--hover)}
+  #assistantInfo .devices button{color:var(--warn)}
+  #assistantInfo p:empty{display:none}
+  [class^="atlas-join-"],[class^="atlas-receipts-"]{position:fixed;left:0;top:0;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);pointer-events:none}
   .versionRow{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
   #versionLabel{font-weight:550;font-size:calc(var(--small) + 1px);font-variant-numeric:tabular-nums}
   #versionSource{display:block;font-size:var(--small);color:var(--sub)}
@@ -520,6 +530,10 @@ SOFTWARE.
         <p id="accessHelp">允许将本会话已有的问题标题和主题名分批发送给 Codex 归类，会额外使用账号额度。关闭时在本机归类。</p>
       </div>
       <div id="preferenceFields"></div>
+      <section id="assistantInfo" hidden aria-label="远程定位">
+        <div id="assistantBody"></div>
+        <p id="assistantMessage" role="status"></p>
+      </section>
       <section id="versionInfo" aria-label="插件更新">
         <div class="versionRow">
           <div><span id="versionLabel"></span><span id="versionSource"></span></div>
@@ -698,6 +712,157 @@ function drawSettings(values) {
   }
 }
 const settingsCall=settings=>tool('timeline_refresh',{settings,panelBuild:currentBuild()});
+const assistantInfo=$('#assistantInfo'),assistantBody=$('#assistantBody'),assistantMessage=$('#assistantMessage');
+const assistantCall=(action,params={})=>tool('timeline_refresh',{assistant:{action,...params},panelBuild:currentBuild()});
+let pairingBusy=false,assistantTimer;
+function assistantView(info) {
+  assistantInfo.hidden=!info || !/Mac/i.test(navigator.platform);
+  if (assistantInfo.hidden || pairingBusy) return;
+  const mac=info.platform==='darwin';
+  const head=el('div','versionRow'),buttons=el('div','versionRow');
+  head.append(el('h3','',mac?'远程定位助手':'在 Mac 上定位'),buttons);
+  assistantBody.replaceChildren(head);
+  function action(title,op,primary=false,parent=buttons,code) {
+    const b=el('button',primary?'primary':'',title);
+    b.type='button';
+    b.onclick=()=>{
+      if (['forget','disconnect'].includes(op) && b.dataset.confirm!=='1') {
+        b.dataset.confirm='1';b.textContent=op==='forget'?'确认撤销':'断开所有 Mac';
+        b.onblur=()=>{b.textContent=title;delete b.dataset.confirm;};
+        return;
+      }
+      changeAssistant(op,code);
+    };
+    parent.append(b);
+  }
+  if (!mac) {
+    const automatic=info.enabled || info.automatic;
+    if (automatic) action('断开','disconnect');
+    action(automatic?'核对身份':'重新连接','connect',!automatic);
+    assistantBody.append(el('p','',automatic?
+      '点轮次即可定位，首次成功后在 Mac 记住此服务器。身份变化或撤销信任后，需重新核对。':
+      '自动定位已断开。重新连接时，请核对 Mac 弹窗和这里的识别码。'));
+    if (info.code) assistantBody.append(el('code','',info.code));
+    return;
+  }
+  const messages={
+    off:'开启后随本地时间线运行。连接 Linux 会话时，可直接点轮次跳转。',
+    starting:'正在启动…',ready:'已就绪。在远程会话点轮次即可跳转，首次成功后自动记住服务器。',
+    shared:'已在另一个本地时间线进程中运行。',recovering:'正在恢复连接…',
+    permission:'需要辅助功能权限。授权后点「重试」。',failed:'助手启动失败，请重试。',
+    'codex-inactive':'没有检测到 Codex 桌面窗口。',incompatible:'缺少兼容的助手，请从完整安装包更新。'
+  };
+  if (info.enabled) {
+    if (info.state==='permission') action('去授权','permission',true);
+    if (['permission','incompatible','failed','codex-inactive','off'].includes(info.state)) action('重试','retry');
+    action('关闭','disable');
+  } else action('开启','enable',true);
+  assistantBody.append(el('p','',messages[info.state] || messages.failed));
+  if (info.trusted?.length) {
+    const devices=el('div','devices');
+    devices.append(el('small','','已信任的服务器'));
+    for (const code of info.trusted) {
+      const row=el('div','versionRow');
+      row.append(el('code','',code));
+      action('撤销','forget',false,row,code);
+      devices.append(row);
+    }
+    assistantBody.append(devices);
+  }
+  clearTimeout(assistantTimer);
+  if (['starting','recovering'].includes(info.state))
+    assistantTimer=setTimeout(()=>{if (reviewDialog.open && !signal.aborted) changeAssistant('status');},750);
+}
+// Chromium can coalesce focus notifications when a turn replaces another
+// one. Reannounce an unanswered request only while it still owns focus.
+// Reuse its nonce so the receiver cannot perform the same jump twice.
+function announceRequest(group,mark,pending) {
+  let restore;
+  group.tabIndex=-1;
+  const live=()=>group.isConnected && document.hasFocus() && !document.hidden && pending();
+  const again=()=>{
+    if (!live() || document.activeElement!==mark) return;
+    group.focus({preventScroll:true});
+    restore=setTimeout(()=>{
+      if (live() && document.activeElement===group) mark.focus({preventScroll:true});
+    },55);
+  };
+  const retry=setTimeout(again,750);
+  mark.focus({preventScroll:true});
+  return ()=>{clearTimeout(retry);clearTimeout(restore);};
+}
+// A signed enrollment only opens a confirmation on the desktop. The remote
+// account cannot write the Mac allowlist or start the desktop process.
+function confirmHost(packet) {
+  const {wire,signature,code,publicKey}=packet;
+  const join=wire?.match(/^atjoin2-([a-f0-9]{32})-\d+-([a-f0-9]{64})-[a-f0-9]{32}$/);
+  if (!join || join[2]!==publicKey || !/^[a-f0-9]{128}$/.test(signature)) throw Error('无法确认服务器身份。');
+  const nonce=join[1];
+  return new Promise(resolve=>{
+    const group=el('div','atlas-join-'+nonce);
+    group.setAttribute('role','group');
+    group.setAttribute('aria-label','远程定位配对');
+    let timeout,accepted=false,stopAnnouncing;
+    const done=result=>{
+      stopAnnouncing?.();
+      clearTimeout(timeout);
+      reviewDialog.removeEventListener('close',cancel);
+      signal.removeEventListener('abort',cancel);
+      group.remove();resolve(result);
+    };
+    const cancel=()=>done('cancelled');
+    reviewDialog.addEventListener('close',cancel,{once:true});
+    signal.addEventListener('abort',cancel,{once:true});
+    for (const s of ['accepted','connected','declined']) {
+      const b=el('button',s==='accepted'?wire+' atsig-'+signature:'atresult-'+nonce+'-'+s,
+        s==='accepted'?'确认连接 '+code:'定位回执 '+s);
+      b.type='button';b.tabIndex=-1;
+      b.onclick=e=>{
+        if (!e.isTrusted || !e.detail) return;
+        if (s==='accepted' && !accepted) {
+          accepted=true;
+          clearTimeout(timeout);
+          timeout=setTimeout(()=>done('timeout'),50000);
+        } else if (accepted && s!=='accepted') done(s);
+      };
+      group.append(b);
+    }
+    assistantMessage.textContent='请在 Mac 弹窗中核对识别码 '+code;
+    assistantInfo.append(group);
+    timeout=setTimeout(()=>done('unavailable'),3500);
+    stopAnnouncing=announceRequest(group,group.firstChild,()=>!accepted && reviewDialog.open);
+  });
+}
+async function changeAssistant(action,code) {
+  if (pairingBusy || saving || installing || checking) return;
+  pairingBusy=true;
+  clearTimeout(assistantTimer);
+  const current=()=>reviewDialog.open && !signal.aborted && ticket===opening;
+  const ticket=opening;
+  assistantBody.inert=true;
+  assistantMessage.textContent=action==='status'?'':'正在处理…';
+  let info;
+  try {
+    info=await assistantCall(action,code?{code}:{});
+    if (!current()) return;
+    if (action==='connect') {
+      const result=await confirmHost(info);
+      if (!current()) return;
+      if (result!=='connected') throw Error(result==='declined'?'已取消连接。':'未收到确认。请检查 Mac 本地助手和辅助功能权限后重试。');
+      info=await assistantCall('confirm',{publicKey:info.publicKey});
+    }
+    if (!current()) return;
+    if (cachedOptions) cachedOptions.assistant=info;
+    assistantMessage.textContent=action==='connect'?'已连接，点轮次即可定位。':'';
+    if (['connect','disconnect'].includes(action)) refresh(false,true);
+  } catch (e) {if (current()) assistantMessage.textContent=e.message || '请重新打开设置。';}
+  finally {
+    pairingBusy=false;
+    assistantBody.inert=false;
+    if (current() && info) assistantView(info);
+  }
+}
+reviewDialog.addEventListener('close',()=>clearTimeout(assistantTimer),{signal});
 const versionAction=$('#versionAction'),versionStatus=$('#versionStatus');
 let checking=false,installing=false,offer=null;
 function versionLabel(info) {
@@ -718,7 +883,7 @@ function updateAction() {
   else versionAction.removeAttribute('aria-busy');
 }
 versionAction.onclick=async event=>{
-  if (checking || saving || installing || (offer && event.detail>1)) return;
+  if (pairingBusy || checking || saving || installing || (offer && event.detail>1)) return;
   if (offer && edited) return updateNotice('请先保存或取消本次设置更改，再更新插件。');
   const ticket=++opening;
   installing=!!offer;
@@ -771,6 +936,7 @@ $('#dismissNotice').onclick=()=>{$('#modelNotice').hidden=true;};
 $('#noticeSettings').onclick=()=>gear.click();
 function populateSettings(data) {
   options=data;
+  assistantView(data.assistant);
   versionLabel(data.release);
   modelEnabled.checked=data.enabled;
   titleAccess.checked=data.titleAccess===true;
@@ -791,6 +957,7 @@ gear.onclick=async()=>{
   if (reviewDialog.open || saving || installing || gear.hasAttribute('aria-busy')) return;
   $('#modelNotice').hidden=true;
   const ticket=++opening, cached=cachedOptions;
+  assistantMessage.textContent='';
   offer=null;
   versionLabel(cached?.release);
   updateNotice();
@@ -812,6 +979,7 @@ gear.onclick=async()=>{
     // Keep the original save baseline if the user started editing. The
     // server checks it for conflicts with changes made in another panel.
     cachedOptions=data;
+    assistantView(data.assistant);
     if (!edited && (!cached || cached.enabled!==data.enabled || cached.titleAccess!==data.titleAccess ||
         Object.keys(data.values).some(k=>data.values[k]!==cached.values[k]))) populateSettings(data);
     if (!cached) reviewDialog.showModal();
@@ -844,7 +1012,7 @@ reviewDialog.onclick=e=>{
 };
 form.onsubmit=async e=>{
   e.preventDefault();
-  if (saving || installing || saveSettings.disabled) return;
+  if (pairingBusy || saving || installing || saveSettings.disabled) return;
   const values=Object.fromEntries(new FormData(form));
   ++opening;
   saving=true;
@@ -931,9 +1099,10 @@ sendFill.onclick=async ()=>{
 // Prepare only the accessibility bridge. No round, text or key is sent
 // until an actual click. Polling for new summaries never renews the lease.
 let lastPrepare=-Infinity, displayMode;
-// Server capability determines the action. The desktop OS only determines
-// which keyboard shortcuts to show (e.g. Mac viewing a Linux workspace).
-const searchOnly=()=>snapshot?.navigation==='search';
+// One Linux profile may serve several desktops. Enabling the Mac helper
+// must not remove click-to-copy from desktops without a native adapter.
+const remoteNavigator=()=>snapshot?.navigation==='navigator' && /Mac/i.test(navigator.platform);
+const searchOnly=()=>snapshot?.navigation==='search' || (snapshot?.navigation==='navigator' && !remoteNavigator());
 const [shortcut,pasteKey]=/Mac/i.test(navigator.platform)?['⌘F','⌘V']:['Ctrl+F','Ctrl+V'];
 const findHint='点主对话，按 '+shortcut+' 再按 '+pasteKey+' 查找。';
 let visibilityEpoch=0;
@@ -944,7 +1113,7 @@ function roundIcon() {
 }
 const roundAction=label=>searchOnly() ? '复制'+label+'的定位词' : '在主对话定位'+label;
 function prepareLocator() {
-  if (preview || searchOnly() || document.hidden || !timer || !snapshot?.total || !/Mac/i.test(navigator.platform)) return;
+  if (preview || snapshot?.navigation==='navigator' || searchOnly() || document.hidden || !timer || !snapshot?.total || !/Mac/i.test(navigator.platform)) return;
   const now=performance.now();
   if (now-lastPrepare<8000) return;
   lastPrepare=now;
@@ -979,6 +1148,7 @@ let jumpRequest;
 function stopJump() {
   if (!activeJump) return;
   const {trigger,retrying,hint}=activeJump;
+  activeJump.abortRoute?.();
   activeJump=null;
   clearTimeout(hint);
   retrying?.replaceChildren();
@@ -987,9 +1157,75 @@ function stopJump() {
   announce.classList.remove('jumpHint');
   announce.textContent='';
 }
+// Scoped to a single click. The authenticated, text-free request crosses
+// the remote panel boundary via the focused accessibility element. Each
+// response has its own control, so a timeout can never mean "success".
+function remoteJump(job,packet,current) {
+  if (!document.hasFocus() || !current()) return {status:'inactive'};
+  const {wire,signature,publicKey}=packet;
+  const nonce=wire?.match(/^atv1-([a-f0-9]{32})-/)?.[1];
+  if (!nonce || wire.length>24576 || !/^[a-z0-9 -]+$/.test(wire) ||
+      !(publicKey ? /^[a-f0-9]{64}$/.test(publicKey) && /^[a-f0-9]{128}$/.test(signature)
+        : /^[a-f0-9]{64}$/.test(signature))) return {status:'unavailable'};
+  return new Promise(resolve=>{
+    const group=el('div','atlas-receipts-'+nonce);
+    group.setAttribute('role','group');
+    group.setAttribute('aria-label','远程定位状态');
+    const button=(cls,label)=>{
+      const b=el('button',cls,label);
+      b.type='button';
+      b.tabIndex=-1;
+      group.append(b);
+      return b;
+    };
+    const mark=button(wire+(publicKey?' atpk-'+publicKey:'')+' atsig-'+signature,'正在定位，请按 Esc 取消');
+    let done=false,timer,accepted=false,deadline,stopAnnouncing,blurTimer;
+    function finish(status) {
+      if (done) return;
+      done=true;
+      stopAnnouncing?.();
+      window.removeEventListener('blur',onBlur);
+      clearTimeout(blurTimer);
+      clearTimeout(timer);
+      clearTimeout(deadline);
+      const restore=group.contains(document.activeElement);
+      group.remove();
+      if (restore && job.trigger.isConnected && document.hasFocus()) job.trigger.focus({preventScroll:true});
+      resolve({status});
+    }
+    for (const status of ['accepted','revealed','no-anchor','page-gap','timeout','ambiguous','no-scroll',
+        'revoked','identity-changed','trust-error','inactive']) {
+      const b=status==='accepted' ? mark : button('atresult-'+nonce+'-'+status,'定位回执 '+status);
+      b.onclick=e=>{
+        if (!e.isTrusted || done || !current() || !document.hasFocus()) return;
+        if (status==='accepted') {
+          if (!accepted) deadline=setTimeout(()=>finish('timeout'),31500);
+          accepted=true;
+          clearTimeout(timer);
+          timer=setTimeout(()=>finish(document.hasFocus()?'interrupted':'inactive'),5000);
+        } else if (accepted) finish(status);
+      };
+    }
+    job.abortRoute=()=>finish('cancelled');
+    // Pressing the host's own navigation button may briefly focus it.
+    // Allow the helper to return focus from that exact button only.
+    function onBlur() {
+      clearTimeout(blurTimer);
+      blurTimer=setTimeout(()=>{
+        if (!group.contains(document.activeElement) || !document.hasFocus()) finish('inactive');
+      },400);
+    }
+    mark.onblur=onBlur;
+    window.addEventListener('blur',onBlur);
+    main.append(group);
+    timer=setTimeout(()=>finish('not-paired'),2600);
+    stopAnnouncing=announceRequest(group,mark,()=>!accepted && current());
+    if (document.activeElement!==mark) finish('inactive');
+  });
+}
 // Only one native step can own the window. A newer click supersedes all
 // queued steps and UI feedback, including a rapid A → B → A sequence.
-async function followRound(link,current) {
+async function followRound(link,current,paired=false) {
   if (jumpRequest) await jumpRequest.catch(()=>{});
   const until=Date.now()+30000;
   // A long thread can take one native step per page. Give a moving
@@ -999,7 +1235,7 @@ async function followRound(link,current) {
   let stalled=0,response,begin=true,transient=0;
   while (Date.now()<until) {
     if (!current()) return;
-    jumpRequest=tool('timeline_locate',{round:link.round,key:link.key,begin});
+    jumpRequest=tool('timeline_locate',{round:link.round,key:link.key,begin,...(paired && {navigator:true})});
     begin=false;
     try { response=await jumpRequest; }
     finally { jumpRequest=null; }
@@ -1027,7 +1263,8 @@ async function followRound(link,current) {
   }
   return response;
 }
-async function jumpToRound(link,trigger,getBox,retrying) {
+async function jumpToRound(link,trigger,getBox,retrying,event) {
+  if (remoteNavigator() && !event?.isTrusted) return;
   if (activeJump?.trigger===trigger || link.pending) return;
   const row=trigger.closest('.node');
   if (preview) {
@@ -1049,12 +1286,15 @@ async function jumpToRound(link,trigger,getBox,retrying) {
   main.classList.add('locating');
   trigger.setAttribute('aria-busy','true');
   const copying=searchOnly();
+  const paired=remoteNavigator();
   const epoch=visibilityEpoch;
   announce.textContent=copying ? '正在获取定位词' : '正在定位第 '+link.round+' 轮';
   let response;
   try {
-    response=await followRound(link,current);
+    response=await followRound(link,current,paired);
     if (!current() || !response) return;
+    if (paired && response.status==='route') response=await remoteJump(job,response,current);
+    if (!current()) return;
     // Only an explicit click on a copy control can write the clipboard.
     // Never copy a delayed result after the tab, round or view has changed.
     if (copying && response.status==='search' && response.phrase) {
@@ -1082,7 +1322,8 @@ async function jumpToRound(link,trigger,getBox,retrying) {
     confirmed=trigger;
     const copied=status==='copied';
     announce.classList.toggle('searchHint',copied);
-    announce.textContent=copied ? '已复制第 '+link.round+' 轮定位词。'+findHint : '已请求主对话显示第 '+link.round+' 轮。';
+    announce.textContent=copied ? '已复制第 '+link.round+' 轮定位词。'+findHint :
+      (paired?'已定位到第 ':'已请求主对话显示第 ')+link.round+' 轮。';
     confirmTimer=setTimeout(clearConfirmation,copied?4200:1700);
     return;
   }
@@ -1098,6 +1339,7 @@ async function jumpToRound(link,trigger,getBox,retrying) {
     ambiguous:'有多条相同消息，无法确认第 '+link.round+' 轮。可复制定位词手动查找。',
     permission:'定位需要 macOS 辅助功能权限。请在「系统设置 → 隐私与安全性 → 辅助功能」允许当前应用。'+(phrase?'也可复制定位词手动查找。':''),
     inactive:'请切回当前对话窗口后重试。',
+    interrupted:'定位已中断。请保持主对话和时间线在同一前台窗口后重试。',
     'not-ready':'主对话还没准备好，请稍后重试。',
     'not-loaded':'当前已加载的消息中未找到第 '+link.round+' 轮。',
     'empty-page':'主对话暂时没有可识别的消息。请等消息显示后重试。',
@@ -1113,19 +1355,41 @@ async function jumpToRound(link,trigger,getBox,retrying) {
     timeout:'定位超时，请稍后重试。',
     'no-scroll':'已找到消息，窗口未响应滚动请求。',
     'no-phrase':'没有合适的定位词，请按时间核对。',
+    'not-paired':'请先打开 Mac 本地时间线，检查齿轮里的「远程定位助手」和辅助功能权限。',
+    'identity-changed':'服务器身份已变化，已停止定位。请确认变更原因，再核对识别码。',
+    revoked:'你已在 Mac 上撤销此服务器的信任。重新核对身份后可恢复定位。',
+    'trust-error':'Mac 无法读取或保存信任记录。请检查助手目录权限。',
     disconnected:'定位请求未完成。请重试或刷新时间线。'
   })[status] || '暂时无法直接定位。';
   const note=el('span','',reason);
   const actions=el('div','jumpActions');
   result.replaceChildren(note);
   if (status!=='no-phrase' && status!=='unsupported' && !(copying && phrase)) {
-    const retry=jumpAction('retryJump','retry',status==='history-loading' && response.near ? '继续定位' : status==='page-limit'?'继续查找':'重试');
-    retry.onclick=()=>{
+    const verify=['revoked','identity-changed'].includes(status);
+    const retry=jumpAction('retryJump','retry',verify?'核对身份':status==='history-loading' && response.near ? '继续定位' : status==='page-limit'?'继续查找':'重试');
+    retry.onclick=e=>{
+      if (verify) {gear.click();return;}
       const button=item || trigger;
       button.focus({preventScroll:true});
-      jumpToRound(link,button,()=>box,result);
+      jumpToRound(link,button,()=>box,result,e);
     };
     actions.append(retry);
+  }
+  if (paired && !phrase && status!=='no-phrase') {
+    const manual=jumpAction('copyAnchor','copy','复制定位词');
+    manual.onclick=async()=>{
+      const epoch=visibilityEpoch;
+      manual.disabled=true;
+      try {
+        const result=await tool('timeline_locate',{round:link.round,key:link.key});
+        if (!manual.isConnected || document.hidden || epoch!==visibilityEpoch || suspended || signal.aborted) return;
+        if (!result.phrase) {note.textContent='没有合适的定位词，请按时间核对。';return;}
+        await navigator.clipboard.writeText(result.phrase);
+        note.textContent='已复制定位词。'+findHint;
+      } catch {note.textContent='复制失败，请检查剪贴板权限。';}
+      finally {manual.disabled=false;}
+    };
+    actions.append(manual);
   }
   if (phrase) {
     const copy=jumpAction('copyAnchor','copy','复制定位词');
@@ -1335,7 +1599,7 @@ function expand(node,note,reveal) {
       if (change) item.setAttribute('aria-label',roundAction(label)+'，'+change);
     }
     item.disabled = Boolean(link.pending);
-    item.onclick = ()=>jumpToRound(link,item,()=>box);
+    item.onclick = e=>jumpToRound(link,item,()=>box,null,e);
     list.append(item);
   }
   if (note.state==='进行中') {
@@ -1366,12 +1630,12 @@ function entry(note) {
   rounds.setAttribute('aria-label',rounds.title);
   rounds.disabled = note.state==='进行中';
   rounds.classList.toggle('direct',single);
-  rounds.onclick = ()=>{
+  rounds.onclick = e=>{
     if (!single || !note.links?.[0]) return setOpen(!expanded.has(start),true);
     jumpToRound(note.links[0],rounds,()=>{
       if (!expanded.has(start)) setOpen(true,true);
       return node.querySelector('.source');
-    });
+    },null,e);
   };
   meta.append(el('span','',stamp(note.time)),'·',rounds);
   if (note.pr && !note.question.includes(note.pr)) meta.append(el('span','pr match',note.pr));
@@ -2095,6 +2359,7 @@ function goToEdge(top) {
 jump.onclick=()=>goToEdge(jump.classList.contains('top'));
 $('#progress').onclick=()=>goToEdge(false);
 function show(data,force=false) {
+  if (data.navigation==='navigator' && !/Mac/i.test(navigator.platform)) data={...data,navigation:'search'};
   if (data.unchanged || (!force && snapshot && snapshot.revision === data.revision)) return;
   const here = snapshot && bookmark();
   const oldEnd = snapshot?.entries.at(-1);
@@ -2137,7 +2402,9 @@ function show(data,force=false) {
   }
   const firstContent = !snapshot?.total && data.total;
   snapshot = data;
-  if (!preview) $('#locateHelp').textContent=searchOnly()
+  if (!preview) $('#locateHelp').textContent=data.navigation==='navigator'
+    ? '点轮次在 Mac 上定位，首次成功后自动记住服务器。保持主对话在前台，按 Esc 可停止。'
+    : searchOnly()
     ? '插件在 Linux 上运行，无法直接滚动桌面主对话。点轮次复制定位词。'+findHint
     : '点轮次跳到主对话。加载更早的消息时会等待并继续。可点另一轮换目标，或在时间线内按 Esc 停止。';
   indexBrief(data,updated);
