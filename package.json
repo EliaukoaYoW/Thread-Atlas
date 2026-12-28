@@ -6,6 +6,7 @@
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "test:installer": "node test/installer.mjs",
+    "test:update": "node test/update-install.mjs",
     "release": "python3 scripts/package_release.py"
   }
 }

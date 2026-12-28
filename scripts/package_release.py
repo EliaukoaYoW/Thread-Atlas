@@ -13,7 +13,7 @@ MARKET = "thread-atlas"
 MODULES = """
 automatic backfill background-mode codex-cli continuity decision directory focus icon
 lifecycle mac-locator navigate overview preferences review-worker review runtime scheduler
-semantics server sleep summary title transcript turn-data
+semantics server sleep summary title transcript turn-data updates install-update
 """.split()
 ASSETS = ["plugin.json", "mcp.json", "panel.html", "reveal-mac.js",
           "assets/timeline.png", "assets/timeline.svg"]

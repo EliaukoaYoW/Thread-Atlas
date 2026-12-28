@@ -70,6 +70,14 @@
 
 常规安装会用空白临时配置检查 CLI 的工具隔离能力，不读取真实会话、不提交模型请求。仅本地安装跳过这项检查。若出现「未确认后台模型所需的工具隔离」，可继续使用本地模式。更新 CLI 或通过 `CODEX_BINARY` 指定兼容程序后重装。检查通过仅代表 CLI 支持所需的隔离功能，实际整理还需要可用的账号和模型。
 
+## 检查更新
+
+1. 打开时间线的齿轮设置，向下找到插件版本。确认版本号下方显示的是目标环境。在 Mac 上连接 Linux 服务器时，从远程会话检查和更新服务器上的插件。
+2. 点 **检查更新** 查询 GitHub 最新正式版。打开面板、刷新时间线和后台摘要都不会触发版本查询。
+3. 通过安装包安装的正式版发现新版后，点 **更新至 v…** 确认。插件会下载指定版本，核对 SHA-256 和启动配置，再通过 Codex CLI 更新。已有摘要、后台设置和 CLI 路径会保留。如果面板仍显示旧版，请重新打开时间线。
+
+v0.29.0 之前的版本需要先用安装包升级一次。开发版、手动注册的市场和需要更换启动配置的版本请通过原安装来源更新。面板内安装需要能访问 GitHub，并能运行 Codex CLI 和 `/usr/bin/unzip`。
+
 ## 常见情况
 
 | 现象 | 处理办法 |
@@ -80,7 +88,8 @@
 | 提示市场已绑定其他来源或检测到旧版 | 从原市场更新。避免同时安装两份同名服务。 |
 | 已安装但没有入口 | 确认安装和客户端使用同一用户及 `CODEX_HOME`。检查插件是否已启用，重开侧栏标签页，仍未出现时重启桌面客户端。 |
 | 只有本地摘要 | 检查齿轮开关和 ChatGPT 登录。面板可见时等待空闲，普通的最近两轮可能稍后整理。若 CLI 不能提供所需的隔离能力，后台任务不会提交摘录。 |
-| 无法跳到主对话 | 自动定位仅支持 macOS。已加载的文字需能唯一匹配。按需允许辅助功能，或点「复制定位词」后在主对话用 ⌘F 查找。 |
+| Mac 本机会话无法跳转 | 自动定位需要辅助功能权限和唯一匹配。也可点「复制定位词」后在主对话用 ⌘F 查找。 |
+| Mac 连接 Linux 时，轮次旁显示复制图标 | 插件在服务器上运行，无法直接滚动本机窗口。点具体轮次复制定位词，点主对话，按 ⌘F、⌘V 查找。剪贴板不可用时可手动复制选中的短语。 |
 
 ## 终端安装与维护
 
@@ -119,6 +128,10 @@ codex plugin marketplace remove "$MARKET"
 
 ## English
 
+**Check for updates.** Starting with v0.29.0, open the gear menu, verify the platform below the version, then choose **检查更新**. A remote Linux session checks the server copy. Checking is manual. For installer-managed releases, choose **更新至 v…** to confirm the exact version. The plugin verifies the ZIP against its SHA-256 file, checks launcher compatibility and updates via Codex CLI while retaining summaries, preferences and CLI paths. Reopen the panel if the version stays unchanged.
+
+In-panel installation needs GitHub access, Codex CLI and `/usr/bin/unzip`. For earlier versions or launcher changes, rerun the installer. Development builds and manually registered marketplaces should be updated from their own source.
+
 <p align="center">
   <a href="https://github.com/EliaukoaYoW/Thread-Atlas/releases/latest/download/thread-atlas.zip"><img alt="Download ZIP" src="../docs/buttons/zip.svg" height="31"></a>
   <a href="https://github.com/EliaukoaYoW/Thread-Atlas/releases/latest/download/thread-atlas.zip.sha256"><img alt="SHA-256" src="../docs/buttons/sha.svg" height="31"></a>
@@ -145,6 +158,8 @@ and confirm the plugin is enabled.
 5. For a custom CLI, prefix the Node commands with `CODEX_BINARY="/absolute/path/to/codex"`. If the panel is missing, check the active Codex profile, reopen the tab and restart the desktop app if needed. Automatic scrolling requires macOS and optional Accessibility access.
 6. A standard installation checks tool isolation in a blank temporary profile, without starting a model turn. Local-only installation skips the check. If you see **Background isolation unconfirmed**, local summaries still work. Update the CLI or select a compatible one. Account and model access are checked separately at runtime.
 7. To upgrade from 0.27.0, close timeline panels, leave the old plugin installed and enabled, and rerun the installer. It migrates installer-managed copies to `timeline@thread-atlas`, copies summaries and preferences, and retains the old data. Existing settings persist. If a marketplace is already registered from another source, update there. To uninstall, use plugin settings or the CLI commands above, removing the marketplace only if dedicated to this plugin. Read the privacy guide for data removal steps before uninstalling.
+
+When the plugin runs on a Linux server, the turn number copies a search phrase. Focus the main chat, then press `⌘F` and `⌘V` on Mac or `Ctrl+F` and `Ctrl+V` on other desktops. If clipboard access is unavailable, copy the selected phrase manually. The remote process cannot scroll the desktop window.
 
 The installer stores a managed copy under `$CODEX_HOME/timeline-install/<market>`. You can move the extracted files after installation. Desktop integration has been tested on macOS only.
 

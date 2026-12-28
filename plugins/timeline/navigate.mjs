@@ -33,12 +33,30 @@ function questionStamp(text) {
 // only exact whole-message variants, never an arbitrary substring.
 const plain=text=>text.replace(/\*\*([^*]+)\*\*/g,'$1');
 const visible=text=>plain(readable(text)).replace(/\s/g,'');
-export function chooseAnchor(turns,round) {
+export function chooseAnchor(turns,round,forSearch=false) {
   const t = fullTurn(turns[round-1]);
   if (t.pending || skipRecording(t.question) || unsafe.test(t.question) || unsafe.test(t.answer)) return null;
   const decoded=readable(t.question);
   if (unsafe.test(plain(decoded)) || skipRecording(plain(decoded))) return null;
   const questions=phrases(decoded);
+  // The desktop Find box cannot use the native whole-bubble signature.
+  // Avoid strings repeated within the same answer or quoted in other turns.
+  if (forSearch) {
+    const answer=plain(readable(t.answer));
+    if (unsafe.test(answer)) return null;
+    const text=plain(decoded)+'\n'+answer;
+    const candidates=[...questions,...phrases(answer)];
+    const remaining=new Set(candidates.filter(s=>text.includes(s) && text.indexOf(s)===text.lastIndexOf(s)));
+    for (let i=0;i<turns.length && remaining.size;i++) {
+      if (i===round-1) continue;
+      // Decode the bounded previews only once. Never reread unrelated turns.
+      const other=plain(readable(turns[i].question))+'\n'+plain(readable(turns[i].answer));
+      for (const s of remaining) if (other.includes(s)) remaining.delete(s);
+    }
+    const [phrase]=remaining;
+    if (phrase) return {phrase,distinct:true};
+    return candidates.length ? {phrase:candidates[0],distinct:false} : null;
+  }
   const unique=phrase=>!turns.some((other,i)=>i!==round-1 &&
     (other.question.includes(phrase) || other.answer.includes(phrase)));
   // A quote can contain every phrase without being the same user message.
@@ -85,13 +103,17 @@ function directionGuide(turns,round) {
   return {round,markers};
 }
 
-export async function locateRound(id,turns,{round,key},reveal=locator.reveal) {
+// The process reading the transcript can be on a different machine from
+// the desktop. A Linux process cannot operate the Mac accessibility tree.
+export const searchOnly=process.platform==='linux';
+export async function locateRound(id,turns,{round,key},reveal=searchOnly ? null : locator.reveal) {
   const t = turns[round-1];
   if (!Number.isSafeInteger(round) || !t || key!==keyFor(id,round,t))
     throw new Error('轮次已变化，请刷新时间线。');
-  const anchor = chooseAnchor(turns,round);
+  const anchor = chooseAnchor(turns,round,reveal===null);
   if (!anchor) return {status:'no-phrase'};
   if (!anchor.question && !anchor.distinct) return {status:'ambiguous',phrase:anchor.phrase};
+  if (reveal===null) return {status:'search',phrase:anchor.phrase};
   const guide=directionGuide(turns,round);
   if (anchor.question) guide.question=anchor.question;
   const status=await reveal(anchor.phrase,guide);

@@ -26,6 +26,8 @@ and confirm the plugin is enabled.
 
 Once installed, open a new side tab in a local chat and select **对话时间线** (Timeline).
 
+**Already installed?** From v0.29.0, open the gear menu and choose **检查更新** (Check for updates). The panel shows where the plugin runs. A Linux session checks the server installation independently of your Mac. Earlier versions need the installer once.
+
 New installations use your ChatGPT allowance to summarize selected excerpts when the panel is visible and the chat is idle. For local summaries only, replace the command above with `sh Install.command --local-only </dev/null`.
 
 <details>
@@ -79,8 +81,8 @@ These examples use sample conversations. Click any image to open it at full size
 ## Before you install
 
 - Use **Codex desktop** with local chats, plugins and side panels. The installer looks for a compatible CLI and Node.js 20.3+. Only macOS has been tested.
-- The plugin keeps **summaries and turn references** on your device. Model grouping of historical topics is opt-in per chat..
-- **Automatic scrolling** needs macOS Accessibility access and a unique match. You can also copy a search phrase and use `⌘F` in the chat. Check important decisions against the original messages.
+- **Summaries and turn references** stay on the machine running the plugin. Model grouping of historical topics is opt-in per chat.
+- **Local Mac chats** support automatic scrolling with Accessibility access and a unique match. **Linux workspaces** show a copy icon next to each turn. Click to copy a search phrase, then use Find in the main chat and paste it.
 
 <p align="center">
   <a href="docs/INSTALL.md#english"><img alt="Install guide" src="docs/buttons/guide.svg" height="31"></a>

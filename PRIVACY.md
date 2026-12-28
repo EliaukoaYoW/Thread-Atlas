@@ -13,6 +13,7 @@
 
 | 操作 | 数据与去向 | 模型用量 |
 | --- | --- | --- |
+| 手动检查更新、确认安装 | 运行插件的设备向 GitHub 查询公开发行版。确认更新后才下载指定版本的 ZIP 和校验文件。GitHub 可见请求的 IP 地址及常规网络信息，插件不会随请求发送聊天内容、会话标识、安装路径或登录凭据。 | 不调用模型 |
 | 查看时间线、搜索、筛选、复制、手动刷新、空闲检查 | 在本机读取当前会话、索引和摘要。刷新可能为之后的调度发现新任务。 | 操作本身不调用模型 |
 | 自动整理问答，默认开启 | 面板可见且对话空闲时，通过本机 Codex 把每批 1–3 轮问答摘录、轮号和必要的前一轮简短上下文交给 OpenAI 模型。分批处理可逐步覆盖更早的内容。 | 使用已登录 ChatGPT 账号额度 |
 | 「用模型整理本会话的历史主题」，按会话单独开启，默认关闭 | 开启后，摘要任务可附带先前主题和标题示例。另有目录整理任务，每批最多 48 个问题的标题、编号、已有主题，加上历史主题目录和代表标题。目录任务不附原始回答。 | 可能增加输入和调用次数 |
@@ -47,6 +48,7 @@
 - **安装和运行。** 以当前用户权限注册本地市场、安装插件、使用本机 Node.js 和 Codex 子进程。时间线通过标准输入输出通信，无需开放本地 HTTP 端口。安装包不附带旧的自动摘要钩子。
 - **本地会话。** 通过宿主提供的会话标识找到 `$CODEX_HOME/sessions` 下对应的记录，读取问题、回答、时间和状态，按需回读原文。插件不另存整份聊天记录。摘要、标题和索引仍可能含有可识别的原始内容。
 - **辅助功能，可选。** macOS 自动定位会通过辅助功能读取当前客户端窗口的界面文字、匹配目标并尝试滚动。可拒绝授权，手动用 ⌘F 查找。插件不会代为开启系统权限。点击复制会把摘要或定位词放进系统剪贴板，可能受设备剪贴板同步设置影响。
+- **远程会话。** 插件在 Linux 服务器运行时，摘要和索引也保存在服务器。点带复制图标的轮次时，面板通过现有连接获取最多 24 个字符的定位词，尝试写入桌面剪贴板。插件不另建 SSH 连接，也不申请桌面控制权限。
 - **本机文件。** 默认 `CODEX_HOME` 为 `~/.codex`。安装器副本位于 `timeline-install/<市场名>`，插件缓存由 Codex 管理。数据保存在宿主分配的 `PLUGIN_DATA`，缺省回退到 `$CODEX_HOME/thread-timeline`。摘要、轮次关联和指纹、主题、偏好及开关以本机文件保存，插件未额外加密，没有定期删除承诺。调度账本在写入时滚动清理，通常保留最近 24 小时的批次时间、指纹和重试状态，最多 256 条。长期不写入时旧文件可继续存在。
 
 从 0.27.0 使用安装器升级时，安装器会在本机将原有摘要、索引、主题、偏好和调度记录复制到新标识的数据目录，不覆盖已存在的文件。旧目录会保留。若需要彻底清理，可在升级前按下方步骤记下旧目录，卸载后核对并分别清理新旧两处。
@@ -63,6 +65,8 @@ codex mcp list --json | node -e 'const servers=JSON.parse(require("node:fs").rea
 
 ## English
 
+**Update checks are manual.** The machine running the plugin requests public release metadata from GitHub. It downloads the selected archive and checksum only after you confirm the update. GitHub receives the source IP and routine request metadata. These requests include no chat content, thread IDs, local paths or account credentials and use no model allowance.
+
 **Background summaries are on for new installations.** For local processing from the start, run `sh Install.command --local-only`. To stop new automatic requests later, turn off **使用后台模型** in the gear menu and save, or run `node background.mjs disable`. Existing summaries remain. The switch cannot retract submitted requests or control the main Codex conversation.
 
 - **Local access.** The plugin reads messages, timestamps and status from the active local Codex session. It stores summaries, turn references, fingerprints, topic assignments, preferences and scheduling data. It does not keep a second full transcript. Titles and summaries can still contain private text. Browsing, search, refresh and idle checks do not themselves call a model. A visible panel can schedule work after a refresh.
@@ -71,5 +75,6 @@ codex mcp list --json | node -e 'const servers=JSON.parse(require("node:fs").rea
 - **Sensitive data.** Automatic extraction omits raw images, tries to skip recognized secrets and filters fenced code, links, some paths and emails. Descriptions of images and private text may remain. Use local mode for sensitive conversations.
 - **Usage.** The tables above give question and answer excerpt budgets in UTF-16 units and rolling batch thresholds. Balanced mode targets 480 and 1,600 units per turn. Normal scheduling waits 15 seconds of idle time and ordinarily spaces starts by at least 90 seconds. At 8 starts per hour or 36 per day the interval increases to 8 or 15 minutes respectively. These slowdowns are shared across panels and do not cap usage. Token counts also depend on context, prompts, output, reasoning and retries.
 - **Permissions.** Installation registers a local marketplace and runs Node.js and Codex as the current user over stdio. It adds no login service or legacy summary hook. Optional macOS Accessibility access lets automatic navigation inspect the app window and scroll to a match. Manual search works without this permission. Copy actions write to the system clipboard.
+- **Remote chats.** When the plugin runs on Linux, it stores summaries and indexes there. Clicking a turn with a copy icon retrieves a search phrase of up to 24 characters over the existing connection for the desktop clipboard. The plugin opens no additional SSH connection and requests no desktop control.
 - Upgrading from 0.27.0 with the installer copies known summary files, indexes, topics, preferences and scheduling records into the new plugin data directory without replacing existing files. The old folder stays on disk. To remove both copies later, note the original folder before upgrading and the new folder before uninstalling.
 - **Retention and removal.** Data files in `PLUGIN_DATA` have no extra plugin encryption or automatic expiration. The fallback is `$CODEX_HOME/thread-timeline`. The scheduling ledger is pruned on write to a rolling day, up to 256 rows. Disable summaries and close panels. Before uninstalling, run the command above to identify the dedicated data folder. After uninstalling, back up or delete only that verified folder and the managed copy in `$CODEX_HOME/timeline-install/<market>`. Leave the original Codex session files intact. Local deletion does not recall model requests.

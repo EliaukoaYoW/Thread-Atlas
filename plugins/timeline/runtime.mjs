@@ -2,10 +2,10 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { topicsFor } from './overview.mjs';
 import { inlinePanelIcon } from './icon.mjs';
-import { locateRound, references } from './navigate.mjs';
+import { locateRound, references, searchOnly } from './navigate.mjs';
 import { locator } from './mac-locator.mjs';
 import { fullTurn, historyQuestion, revisionOf, members, selectedTurns, roundLabel } from './turn-data.mjs';
-import { createReader, threadId } from './transcript.mjs';
+import { createReader, home, threadId } from './transcript.mjs';
 import { data, loadData, writeData, record, isBatchRequest } from './automatic.mjs';
 import { accessPath, titleAccess, getNotes, notesPath, sources, coverage, page, pageSize, fill } from './backfill.mjs';
 import { clip, fingerprint, entriesFor, states } from './summary.mjs';
@@ -14,8 +14,11 @@ import { titleGuide, titleIssue } from './title.mjs';
 import { createScheduler, enabled, settings } from './scheduler.mjs';
 import { createSleep } from './sleep.mjs';
 import { defaults, preferences, updatePreferences, preferenceSchema, schedules } from './preferences.mjs';
+import { createUpdates } from './updates.mjs';
 
-const {version} = JSON.parse(await readFile(new URL('./plugin.json',import.meta.url),'utf8'));
+const manifest=JSON.parse(await readFile(new URL('./plugin.json',import.meta.url),'utf8'));
+const {version}=manifest;
+const updates=createUpdates({home,version,name:manifest.name});
 // The desktop client keys an open tab by its advertised URI. Changing it on
 // every patch can unmount the running panel when the tool catalog refreshes,
 // even if resources/read still accepts the old address. Only change this ID
@@ -72,6 +75,7 @@ const tools = [
     inputSchema: object({ revision: { type: 'string' }, force: {type:'boolean'},
       review:{type:'boolean'}, panelBuild:{type:'string',maxLength:96},
       overviewCollapsed:{type:'boolean'}, confirmOverview:{type:'boolean'},
+      update:object({action:{type:'string',enum:['check','install']},ticket:{type:'string',maxLength:36}},['action']),
       watch:{type:'string',pattern:'^[a-f0-9]{24}$'}, probe:{type:'boolean'}, release:{type:'boolean'},
       settings:object({values:preferenceSchema,previous:preferenceSchema,enabled:{type:'boolean'},previousEnabled:{type:'boolean'},titleAccess:{type:'boolean'},previousAccess:{type:'boolean'}},[]) }, []), _meta: appOnly
   },
@@ -166,6 +170,13 @@ async function call({ name, arguments: args = {}, _meta },view) {
   // Never acknowledge an operation sent by an outdated panel as a successful refresh.
   if (name==='timeline_refresh' && Object.keys(args).some(k=>!Object.hasOwn(tool.inputSchema.properties,k)))
     throw Error('面板已更新，请刷新时间线。');
+  // No normal refresh, settings read or summary job can request a release.
+  if (name==='timeline_refresh' && Object.hasOwn(args,'update')) {
+    if (view.stale || args.panelBuild!==view.build || Object.keys(args).length!==2)
+      throw Error('请刷新时间线后再检查更新。');
+    if (args.update?.action==='install' && scheduler.running) throw Error('正在整理摘要，请稍后再更新。');
+    return panel('已处理版本请求。',await updates.run(id,args.update));
+  }
   if (name==='timeline_refresh' && Object.hasOwn(args,'overviewCollapsed')) {
     if (view.stale || args.panelBuild!==view.build || typeof args.overviewCollapsed!=='boolean' ||
         Object.keys(args).some(k=>!['panelBuild','overviewCollapsed'].includes(k)))
@@ -199,7 +210,7 @@ async function call({ name, arguments: args = {}, _meta },view) {
       if (!next) scheduler.stop();
       sleep.clear();
     }
-    return panel('已读取后台摘要设置。',{values,defaults,schedules,enabled:await enabled(),titleAccess:await titleAccess(id)});
+    return panel('已读取时间线设置。',{values,defaults,schedules,enabled:await enabled(),titleAccess:await titleAccess(id),release:updates.info});
   }
   if (name === 'timeline_prepare') return panel('已处理定位准备请求。',{status:await locator.prepare()});
   const force = name === 'timeline_refresh' && args.force === true;
@@ -284,7 +295,8 @@ async function timeline(id,turns,args,{auto,compatible,slot,busy,force}) {
   let source = await sources(id);
   // Invalidate an old grouping once, not on each compatible plugin update.
   const prefs=await preferences();
-  const versionOf=()=>fingerprint(['groups-v14',revisionOf(turns),source,prefs.grouping]);
+  const versionOf=()=>fingerprint(['groups-v14',revisionOf(turns),source,prefs.grouping,
+    ...(searchOnly ? ['search'] : [])]);
   let revision=versionOf();
   let review,showDefault;
   if (auto) {
@@ -308,6 +320,7 @@ async function timeline(id,turns,args,{auto,compatible,slot,busy,force}) {
   const topics=topicsFor(entries.filter(note=>!note.links.some(({round})=>turns[round-1]?.index?.sensitive)));
   return panel('当前会话共 ' + turns.length + ' 轮，归为 ' + entries.length + ' 个问题。', {
     entries, revision, total:turns.length, missing:index.missing.length,review,showDefault,busy,grouping:prefs.grouping,
+    ...(searchOnly && {navigation:'search'}),
     ...(topics.length && {topics,overviewCollapsed:await readCollapse(id)})
   });
 }
