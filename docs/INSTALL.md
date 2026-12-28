@@ -88,7 +88,7 @@ v0.29.0 之前的版本需要先用安装包升级一次。开发版、手动注
 | 提示市场已绑定其他来源或检测到旧版 | 从原市场更新。避免同时安装两份同名服务。 |
 | 已安装但没有入口 | 确认安装和客户端使用同一用户及 `CODEX_HOME`。检查插件是否已启用，重开侧栏标签页，仍未出现时重启桌面客户端。 |
 | 只有本地摘要 | 检查齿轮开关和 ChatGPT 登录。面板可见时等待空闲，普通的最近两轮可能稍后整理。若 CLI 不能提供所需的隔离能力，后台任务不会提交摘录。 |
-| Mac 本机会话无法跳转 | 自动定位需要辅助功能权限和唯一匹配。跨段时会等待旧消息加载，无需打开查找框。等待期间可改点其他轮次，或在时间线内按 Esc 停止续查。客户端长时间没有加载时，等消息出现后点「继续定位」。 |
+| Mac 本机会话定位慢或无法跳转 | 自动定位需要辅助功能权限和唯一匹配。远距离定位会优先使用 Codex 内置的用户消息导航。主对话较窄时，客户端可能隐藏这个控件，插件会分段滚动。可加宽主对话，或等旧消息出现后点「继续定位」。在时间线内按 Esc 可停止续查。 |
 | Mac 连接 Linux 时，轮次旁显示复制图标 | 插件在服务器上运行，无法直接滚动本机窗口。点具体轮次复制定位词，点主对话，按 ⌘F、⌘V 查找。剪贴板不可用时可手动复制选中的短语。 |
 
 ## 终端安装与维护
@@ -159,7 +159,7 @@ and confirm the plugin is enabled.
 6. A standard installation checks tool isolation in a blank temporary profile, without starting a model turn. Local-only installation skips the check. If you see **Background isolation unconfirmed**, local summaries still work. Update the CLI or select a compatible one. Account and model access are checked separately at runtime.
 7. To upgrade from 0.27.0, close timeline panels, leave the old plugin installed and enabled, and rerun the installer. It migrates installer-managed copies to `timeline@thread-atlas`, copies summaries and preferences, and retains the old data. Existing settings persist. If a marketplace is already registered from another source, update there. To uninstall, use plugin settings or the CLI commands above, removing the marketplace only if dedicated to this plugin. Read the privacy guide for data removal steps before uninstalling.
 
-In a local Mac chat, the timeline scrolls without opening Find. It waits for older messages and resumes when they load. Click another turn to change the destination or press Esc in the timeline to stop further attempts. If loading stalls, choose **继续定位** once the older messages appear.
+For distant turns in a local Mac chat, the timeline uses the built-in User messages navigation when available. Codex may hide it in narrow layouts. The timeline then scrolls in steps as older messages load. Widening the main chat can make jumps faster. Neither path opens Find. Click another turn to change the destination or press Esc in the timeline to stop further attempts. If loading stalls, choose **继续定位** once the older messages appear.
 
 When the plugin runs on a Linux server, the turn number copies a search phrase. Focus the main chat, then press `⌘F` and `⌘V` on Mac or `Ctrl+F` and `Ctrl+V` on other desktops. If clipboard access is unavailable, copy the selected phrase manually. The remote process cannot scroll the desktop window.
 

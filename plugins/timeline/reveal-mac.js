@@ -43,6 +43,101 @@ function wholeQuestion(text,phrase,stamp) {
   return false;
 }
 
+// A user-message rail entry can represent a single prompt or a not-yet-
+// expanded turn. Bound the possible positions from both ends. The button
+// only requests a neighborhood. A number alone is never a verified hit.
+function railRange(guide,count) {
+  const {round,rounds,prompt,prompts}=guide;
+  if (![round,rounds,prompt,prompts].every(Number.isSafeInteger) ||
+      round<1 || round>rounds || prompt<round || prompts-prompt<rounds-round ||
+      count<rounds || count>prompts) return null;
+  return [Math.max(round,count-(prompts-prompt)), Math.min(prompt,count-(rounds-round))];
+}
+
+function railNumber(node,read) {
+  if (read(node,'AXRole')!=='AXButton') return 0;
+  const label=read(node,'AXTitle')||read(node,'AXDescription')||'';
+  const m=/^(?:跳转到用户消息\s*|跳至使用者訊息\s*|Jump to user message )([1-9]\d{0,6})(?:, bookmarked turn|，已添加书签)?$/i.exec(label);
+  return m ? Number(m[1]) : 0;
+}
+
+// No arbitrary content buttons. Inspect only the named host navigation
+// landmark OUTSIDE the transcript and never descend into an app frame.
+function messageRail(main,region,env,deadline) {
+  const {read,children,same}=env,queue=[main];
+  let rail;
+  for (let i=0;queue.length;i++) {
+    if (i>=180 || Date.now()>deadline) return null;
+    const node=queue.pop(),role=read(node,'AXRole');
+    if (role!=='AXGroup' || same(node,region)) continue;
+    if (read(node,'AXSubrole')==='AXLandmarkNavigation') {
+      const name=read(node,'AXTitle')||read(node,'AXDescription')||'';
+      if (/^(用户消息|使用者訊息|User messages)$/i.test(name)) {
+        if (rail) return null;
+        rail=node;
+      }
+    } else queue.push(...children(node));
+  }
+  if (!rail) return null;
+  const buttons=[];
+  queue.push(rail);
+  for (let i=0;queue.length;i++) {
+    if (i>=4096 || Date.now()>deadline) return null;
+    const n=queue.pop(),role=read(n,'AXRole');
+    if (role==='AXGroup') queue.push(...children(n).slice().reverse());
+    else if (role==='AXButton') {
+      if (railNumber(n,read)!==buttons.length+1) return null;
+      buttons.push(n);
+    }
+  }
+  return buttons;
+}
+
+function jumpByMessage(main,region,guide,phrase,env,deadline,buttons,[lo,hi]) {
+  const {read,children,current,pause,same,pressMessage}=env;
+  let position=lo;
+  // Loading a sparse older page may change button numbers. Limit correction
+  // to one nearby button, then let ordinary verified paging take over.
+  for (let attempt=0;attempt<2 && Date.now()+350<deadline;attempt++) {
+    const button=buttons[position-1];
+    if (!current()) return {status:'inactive'};
+    const active=threadRegion(main,read,children,deadline);
+    if (!active || !same(region,active)) return {status:'inactive'};
+    const mountedRows=visibleRows(active,read,children);
+    if (!mountedRows?.users.some(n=>userNumber(n,guide,read,children)) &&
+        !answerPosition(active,mountedRows,guide,env,deadline)) return null;
+    if (!button || railNumber(button,read)!==position || read(button,'AXEnabled')!==true) return null;
+    if (!current()) return {status:'inactive'};
+    if (pressMessage(button)!==0) return null;
+    const started=Date.now(),until=Math.min(deadline,started+1550);
+    let next;
+    do {
+      pause();
+      if (!current()) return {status:'inactive'};
+      try {
+        const mounted=threadRegion(main,read,children,deadline);
+        if (!mounted) continue;
+        if (!same(region,mounted)) return {status:'inactive'};
+        const rows=visibleRows(region,read,children);
+        if (!rows) continue;
+        const hit=matchQuestion(rows.users,phrase,guide.question,read,children,deadline);
+        if (hit.status!=='not-loaded') return hit;
+        if (attempt || lo===hi || Date.now()-started<340) continue;
+        const numbers=rows.users.map(n=>userNumber(n,guide,read,children)).filter(Boolean);
+        if (!numbers.length || numbers.some((n,i)=>i && n<=numbers[i-1])) continue;
+        const last=numbers[numbers.length-1];
+        if (guide.round>last && guide.round-last<=hi-position) {
+          next=position+(guide.round-last);
+          break;
+        }
+      } catch (error) {if (error.message!=='stale') throw error;}
+    } while (Date.now()<until);
+    if (!next) return null;
+    position=next;
+  }
+  return null;
+}
+
 function uniqueText(main,phrase,read,children,deadline=Date.now()+2600,stamp) {
   const stack = [main];
   let target = null;
@@ -87,15 +182,19 @@ function threadRegion(main,read,children,deadline) {
 // Only the current window of messages is mounted. Walk through the virtual
 // list wrappers, never through an embedded panel, toolbar or message editor.
 function visibleRows(region,read,children) {
-  let node=region;
-  for (let depth=0;depth<7;depth++) {
+  const queue=[[region,0]];
+  // A loading placeholder may precede the actual list. Don't descend into
+  // controls, web areas, or an unbounded tree of rendered answer content.
+  for (let i=0;i<queue.length && i<32;i++) {
+    const [node,depth]=queue[i];
     const items=children(node);
     const users=items.filter(n=>(read(n,'AXDOMClassList')||[]).includes('bg-user-message'));
     if (users.length) return {items,users};
-    if (!items.length || items.length>4) break;
-    node=items[0];
-    const role=read(node,'AXRole');
-    if (role==='AXWebArea' || skip.includes(role)) break;
+    if (depth>=6) continue;
+    for (const child of items) {
+      if (queue.length>=32) break;
+      if (['AXGroup','AXList','AXListItem'].includes(read(child,'AXRole'))) queue.push([child,depth+1]);
+    }
   }
 }
 
@@ -106,7 +205,7 @@ function matchQuestion(users,phrase,stamp,read,children,deadline) {
   for (const row of users) {
     const stack=[row];
     let text='',target=null;
-    for (let i=0;stack.length && i<128;i++) {
+    for (let i=0;stack.length && i<512;i++) {
       if (Date.now()>deadline) return {status:'timeout'};
       const node=stack.pop(),role=read(node,'AXRole');
       if (role==='AXStaticText') {
@@ -116,7 +215,14 @@ function matchQuestion(users,phrase,stamp,read,children,deadline) {
         text+=value;
         if (text.length>8192) break;
       } else if (role!=='AXWebArea' && !skip.includes(role)) {
-        stack.push(...children(node).slice().reverse());
+        const nodes=children(node);
+        if (!nodes.length && role==='AXLink') {
+          const label=read(node,'AXTitle');
+          if (typeof label==='string' && label.trim()) {
+            if (!target) target=node;
+            text+=label;
+          }
+        } else stack.push(...nodes.slice().reverse());
       }
     }
     if (!target || stack.length || text.length>8192 || !wholeQuestion(text,phrase,stamp)) continue;
@@ -126,7 +232,7 @@ function matchQuestion(users,phrase,stamp,read,children,deadline) {
   return match || {status:'not-loaded'};
 }
 
-function userNumber(node,guide,read,children) {
+function userPrefix(node,read,children) {
   const stack=[node];
   let prefix='';
   for (let i=0;stack.length && i<45 && prefix.length<64;i++) {
@@ -135,12 +241,63 @@ function userNumber(node,guide,read,children) {
     if (role==='AXStaticText') {
       const value=read(n,'AXValue');
       if (typeof value==='string') prefix+=value.slice(0,64);
-      const number=guide.markers[prefixId(prefix)];
-      if (number) return number;
+      if (prefix.replace(/[\s*_#\x60~，。！？,.!?]/g,'').length>=12) break;
     } else if (role!=='AXWebArea' && !skip.includes(role)) {
       stack.push(...children(n).slice().reverse());
     }
   }
+  return prefixId(prefix);
+}
+
+function userNumber(node,guide,read,children) {
+  return guide.markers[userPrefix(node,read,children)];
+}
+
+// A long answer may fill the viewport. Use its unique line fingerprint as
+// a direction hint only, and never read nested panels or the user's input.
+function answerPosition(region,rows,guide,env,deadline) {
+  const {read,children}=env;
+  if (!guide.replyMarkers || !Object.keys(guide.replyMarkers).length) return null;
+  // A copied reply cannot override a conflicting user prompt. Only use
+  // answer hints on pages with no identifiable prompt or just short ones.
+  if (rows?.users.some(n=>userPrefix(n,read,children))) return null;
+  const queue=[region];
+  for (let i=0;i<queue.length && i<128 && Date.now()<deadline;i++) {
+    const node=queue[i],role=read(node,'AXRole');
+    if (skip.includes(role) || role==='AXWebArea') continue;
+    if (role==='AXStaticText') {
+      const text=read(node,'AXValue');
+      if (typeof text!=='string') continue;
+      for (const line of text.slice(0,960).split('\n').slice(0,24)) {
+        const head=line.replace(/\s/g,'').slice(0,40);
+        if (head.length<24) continue;
+        const number=guide.replyMarkers[questionStamp(head)[1]];
+        if (number) return {node,number,reply:true};
+      }
+    } else if (!(read(node,'AXDOMClassList')||[]).includes('bg-user-message')) {
+      for (const child of children(node)) {
+        if (queue.length>=128) break;
+        queue.push(child);
+      }
+    }
+  }
+  return null;
+}
+
+function increasing(list) {
+  return list.every((x,i)=>!i || x.number>list[i-1].number);
+}
+
+// Only repair conflicting AX order when the actual positions support it.
+// Offscreen rows can all be clipped to the same Y. Sorting those by round
+// would fabricate a direction, so prefer the rail or a fresh frame.
+function visualOrder(list,frame) {
+  if (!frame) return null;
+  const measured=list.map(x=>({...x,y:frame(x.node)?.[1]}));
+  if (measured.some(x=>!Number.isFinite(x.y))) return null;
+  measured.sort((a,b)=>a.y-b.y);
+  if (measured.some((x,i)=>i && x.y===measured[i-1].y)) return null;
+  return increasing(measured) ? measured : null;
 }
 
 // The host can display a spinner while it fetches the previous block.
@@ -158,6 +315,116 @@ function loadingEarlier(edge,read,children) {
   return false;
 }
 
+// Only a verified loading indicator in the main chat may receive a small
+// wheel step. AXScrollToVisible on an already visible spinner is a no-op.
+function wheelAtBoundary(node,region,env,win) {
+  const {read,attr,frame,same,current}=env;
+  if (!current() || read(node,'AXSubrole')!=='AXApplicationStatus') return false;
+  const g=frame(node),box=frame(region);
+  if (!g || !box || g[2]<8 || g[2]>64 || g[3]<8 || g[3]>64) return false;
+  const x=g[0]+g[2]/2,y=g[1]+g[3]/2;
+  if (x<box[0]+24 || x>box[0]+box[2]-24 || y<box[1]+18 || y>box[1]+box[3]-110) return false;
+  const hit=Ref();
+  if ($.AXUIElementCopyElementAtPosition($.AXUIElementCreateSystemWide(),x,y,hit)!==0) return false;
+  // Electron sometimes reports a pointer-transparent host decoration
+  // above the actual spinner. Reject dialogs, app frames and other windows.
+  let n=hit[0],inside=false,transparent=false,web=null;
+  for (let i=0;n && i<32 && !same(n,win);i++,n=attr(n,'AXParent')) {
+    const role=read(n,'AXRole');
+    if (skip.includes(role) || role==='AXSheet' || role==='AXWindow') return false;
+    if (same(n,region)) inside=true;
+    if (i===0 && role==='AXGroup') transparent=(read(n,'AXDOMClassList')||[]).includes('pointer-events-none');
+    if (role==='AXWebArea') {if (web) return false;web=n;}
+  }
+  if (!n || !same(n,win) || !web || !(inside || transparent)) return false;
+  n=region;
+  for (let i=0;n && i<28 && !same(n,web);i++) n=attr(n,'AXParent');
+  if (!n || !same(n,web)) return false;
+  const event=$.CGEventCreateScrollWheelEvent2(null,0,1,48,0,0);
+  if (!event) return false;
+  $.CGEventSetLocation(event,$.CGPointMake(x,y));
+  $.CGEventSetFlags(event,0);
+  const latest=frame(node);
+  if (!latest || latest.some((v,i)=>v!==g[i]) || !current() ||
+      ($.CGEventSourceFlagsState(1)&0x1e0000) ||
+      $.CGEventSourceButtonState(1,0) || $.CGEventSourceButtonState(1,1)) return false;
+  $.CGEventPost(1,event);
+  return true;
+}
+
+function inView(region,node,frame) {
+  const r=frame(region),b=frame(node);
+  // Electron clips off-screen virtual rows to zero or one point.
+  return !!(r && b && b[2]>1 && b[3]>1 && b[1]+b[3]>r[1]+3 && b[1]<r[1]+r[3]-3);
+}
+
+// Older and newer blocks may coexist, separated by a loader. Its position
+// relative to verified user messages tells us which turns are still missing.
+function missingBlock(rows,identified,round,env) {
+  const {read,children,same=(a,b)=>a===b}=env;
+  const right=identified.findIndex(x=>x.number>round);
+  if (right<1) return null;
+  const before=identified[right-1],after=identified[right];
+  const leftIndex=rows.items.findIndex(n=>same(n,before.node));
+  const rightIndex=rows.items.findIndex(n=>same(n,after.node));
+  let marker=null;
+  for (let i=leftIndex+1;leftIndex>=0 && i<rightIndex;i++) {
+    const node=rows.items[i];
+    if (read(node,'AXSubrole')==='AXApplicationStatus') {
+      if (loadingEarlier(node,read,children))
+        return {node,left:before.number,right:after.number};
+      marker=node;
+    }
+  }
+  // No labelled spinner: expose a boundary, never synthesize a wheel event.
+  // A named control may appear only after the boundary has entered view.
+  const fromLeft=round-before.number<after.number-round;
+  const closest=(fromLeft ? before : after).node;
+  return {node:marker || closest,left:before.number,right:after.number,
+    passive:true,alternate:closest};
+}
+
+// Preserve a bounded wait across RPCs. A changed target, region or block
+// starts fresh. Never keep sending scroll events to a stalled loader.
+function waitForBlock(block,region,guide,env) {
+  const {current,scroll,frame,nudge}=env;
+  const {left,right,node}=block;
+  let held=env.boundary;
+  if (!held || held.left!==left || held.right!==right) {
+    // If one side of a gap stays pinned, report progress on the moving
+    // side so the panel doesn't time out while more pages are arriving.
+    const near=left && (!right || held?.right===right || (!held && guide.round-left<right-guide.round)) ? left : right;
+    held=env.boundary={region,round:guide.round,left,right,near,until:Date.now()+11000,
+      exposed:false,attempts:0,next:0,passive:block.passive};
+  }
+  if (!current()) return {status:'inactive'};
+  if (block.passive) {
+    if (held.attempts<2 && Date.now()>=held.next) {
+      const target=held.attempts ? block.alternate : node;
+      if (scroll(target)!==0) return {status:'no-scroll'};
+      held.attempts++;
+      held.next=Date.now()+1000;
+    }
+    if (held.attempts===2 && Date.now()>=held.next) return {status:'page-gap'};
+    return {status:'history-loading:'+held.near};
+  }
+  if (held.passive) {
+    held.passive=false;
+    held.attempts=held.next=0;
+  }
+  if (frame && nudge && inView(region,node,frame)) {
+    if (held.attempts<2 && Date.now()>=held.next) {
+      held.attempts++;
+      held.next=Date.now()+1200;
+      nudge(node,region);
+    }
+  } else if (!held.exposed) {
+    if (scroll(node)!==0) return {status:'no-scroll'};
+    held.exposed=true;
+  }
+  return {status:'history-loading:'+held.near};
+}
+
 // A marker can only tell us which edge to expose next. Stop on conflicting
 // ordering, changed context or a stalled list. A long answer can take us
 // past the target. Allow one correction from the other side.
@@ -170,42 +437,97 @@ function pageToText(region,phrase,guide,env,deadline,main) {
   if (held && (held.round!==guide.round || !same(held.region,region) || started>=held.until))
     env.boundary=null;
   const progress=reason=>({status:env.sliced && near ? reason+':'+near : reason});
+  const miss=reason=>({status:env.sliced ? reason : 'not-loaded'});
   // Count page moves. A spinner above a mounted page can still be off
   // screen. Try to expose it once, then wait for the next page.
   for (let step=0;step<18 && Date.now()<deadline;) {
     if (!current()) return {status:'inactive'};
-    const rows=visibleRows(region,read,children);
-    if (!rows) {
-      // The old rows may detach before the next page is mounted.
-      if (env.sliced && Date.now()-started<420) {pause();pause();continue;}
-      if (env.boundary) return {status:'history-loading:'+env.boundary.near};
-      return near ? progress('page-limit') : {status:'not-loaded'};
-    }
-    if (guide.question) {
+    let rows=visibleRows(region,read,children);
+    if (rows && guide.question) {
       const match=matchQuestion(rows.users,phrase,guide.question,read,children,deadline);
       if (match.status!=='not-loaded') {env.boundary=null;return match;}
     }
-    const numbers=rows.users.map(n=>userNumber(n,guide,read,children)).filter(Boolean);
-    if (!numbers.length || numbers.some((n,i)=>i && n<=numbers[i-1])) return {status:'not-loaded'};
+    let identified=rows ? rows.users.map(node=>({node,number:userNumber(node,guide,read,children)})).filter(x=>x.number) : [];
+    if (!identified.length && env.sliced) {
+      const answer=answerPosition(region,rows,guide,env,deadline);
+      if (answer) {
+        identified=[answer];
+        if (!rows) rows={items:children(region),users:[]};
+      }
+    }
+    if (!identified.length) {
+      // Detached rows and short prompts aren't enough to identify a thread.
+      // Reacquire before giving up. Never press a button on count alone.
+      if (env.sliced && Date.now()-started<420) {pause();pause();continue;}
+      if (env.boundary?.near) return {status:'history-loading:'+env.boundary.near};
+      return near ? progress('page-limit') : miss(rows?'no-anchor':'empty-page');
+    }
+    const shuffled=!increasing(identified);
+    const ordered=shuffled ? visualOrder(identified,env.frame) : identified;
+    if (ordered) identified=ordered;
+    const numbers=identified.map(x=>x.number);
     const down=guide.round>numbers[numbers.length-1];
-    if (!down && guide.round>=numbers[0]) return {status:'not-loaded'};
+    const between=!down && guide.round>=numbers[0];
     const previous=near;
     near=down?numbers[numbers.length-1]:numbers[0];
     if (env.sliced) env.lastKnown=near;
+    const items=down ? rows.items.slice().reverse() : rows.items;
+    let edge=shuffled ? identified[down?identified.length-1:0].node :
+      items.find(n=>['AXGroup','AXStaticText','AXHeading','AXList'].includes(read(n,'AXRole')));
+    const boundary=edge && loadingEarlier(edge,read,children);
+    // A downward hop should expose a question ahead of the reader, not
+    // the last answer's controls or a pinned tail below the current page.
+    if (down && ordered && env.frame && !boundary && !repeated) {
+      const frame=env.frame(region);
+      if (frame) {
+        for (const {node} of identified) {
+          const next=env.frame(node);
+          if (next && next[1]>=frame[1]+frame[3]-1) {edge=node;break;}
+        }
+      }
+    }
+    repeated=edge && lastEdge && previous===near && same(lastEdge,edge) ? repeated+1 : 0;
+    if (env.pressMessage && guide.question && !env.triedRail &&
+        (shuffled || !edge || between || boundary || repeated || identified[0].reply || Math.abs(guide.round-near)>2)) {
+      env.triedRail=true;
+      const buttons=messageRail(main,region,env,Math.min(deadline,Date.now()+550));
+      const range=buttons && railRange(guide,buttons.length);
+      if (range) {
+        env.boundary=null;
+        const hit=jumpByMessage(main,region,guide,phrase,env,deadline,buttons,range);
+        if (hit) return hit;
+        // After a host jump none of the old page's elements are reliable.
+        direction=0;
+        lastEdge=null;
+        continue;
+      }
+    }
+    if (!ordered) return miss('row-order');
+    if (between && identified[0].reply) {
+      // The reply at the destination is not the user bubble. Bring the
+      // adjacent boundary into view once and reacquire the list.
+      if (!env.boundary?.reply) {
+        env.boundary={region,round:guide.round,reply:true,until:Date.now()+2500};
+        if (!current()) return {status:'inactive'};
+        if (scroll(identified[0].node)!==0) return {status:'no-scroll'};
+        pause();pause();
+        continue;
+      }
+      return miss('empty-page');
+    }
+    if (between && numbers.includes(guide.round)) return miss('text-mismatch');
+    if (!edge) return miss('no-edge');
     if (direction && (direction>0)!==down) {
-      if (corrected) return {status:'not-loaded'};
+      if (corrected) return miss('unstable-page');
       corrected=true;
     }
     direction=down ? 1 : -1;
-    const items=down ? rows.items.slice().reverse() : rows.items;
-    const edge=items.find(n=>['AXGroup','AXStaticText','AXHeading','AXList'].includes(read(n,'AXRole')));
-    if (!edge) return {status:'not-loaded'};
-    repeated=lastEdge && previous===near && same(lastEdge,edge) ? repeated+1 : 0;
-    const boundary=!down && loadingEarlier(edge,read,children);
-    // Across RPCs, observe a loading edge without scrolling it repeatedly.
-    // Never block a new destination, a changed page or a new window.
-    if (env.sliced && boundary && env.boundary?.near===near)
-      return progress('history-loading');
+    if (env.sliced) {
+      const gap=between ? missingBlock(rows,identified,guide.round,env) :
+        boundary ? {node:edge,left:down?near:0,right:down?0:near} : null;
+      if (gap) return waitForBlock(gap,region,guide,env);
+    }
+    if (between) return miss('page-gap');
     env.boundary=null;
     if (env.sliced && (Date.now()-started>=800 || step>=6)) return progress('page-limit');
     const waiting=boundary && repeated>0;
@@ -227,8 +549,9 @@ function pageToText(region,phrase,guide,env,deadline,main) {
     if (!current()) return {status:'inactive'};
     if (Date.now()>=deadline) break;
     if (!waiting && scroll(edge)!==0) return {status:'no-scroll'};
-    if (env.sliced && boundary) env.boundary={region,round:guide.round,near,until:Date.now()+9500};
-    for (let tick=0;tick<4;tick++) pause();
+    // A virtual list can mount the next window in a single animation
+    // frame. Observe it early. The repeated-edge check handles slower frames.
+    for (let tick=0;tick<(env.sliced ? 2 : 4);tick++) pause();
     if (!current()) return {status:'inactive'};
     const mounted=threadRegion(main,read,children,deadline);
     if (Date.now()>=deadline) break;
@@ -259,6 +582,12 @@ function macSession(win,env) {
     return 'prepared';
   }
   function find(phrase,guide) {
+    if (guide?.begin || guide?.round!==env.railRound || Date.now()-env.railTime>35000) {
+      env.triedRail=false;
+      env.boundary=null;
+      env.railRound=guide?.round;
+      env.railTime=Date.now();
+    }
     env.lastKnown=0;
     const deadline=Date.now()+7750;
     // A virtualized row may disappear between two accessibility calls.
@@ -274,7 +603,7 @@ function macSession(win,env) {
         pause();pause();
         try {return search(phrase,guide,deadline);} catch (next) {error=next;}
       }
-      if (error.message==='stale') return 'not-loaded';
+      if (error.message==='stale') return env.sliced ? 'stale-rows' : 'not-loaded';
       throw error;
     }
   }
@@ -292,21 +621,43 @@ function macSession(win,env) {
     if (!view.main) return 'not-ready';
     const region=guide && guide.markers && threadRegion(view.main,read,children,deadline);
     const stamp=guide && guide.question;
+    if (env.sliced && guide?.markers && !region) return 'empty-page';
     let match=stamp && region ? {status:'not-loaded'} :
-      uniqueText(view.main,phrase,read,children,Math.min(deadline,Date.now()+2600),stamp);
+      uniqueText(region || view.main,phrase,read,children,Math.min(deadline,Date.now()+2600),stamp);
     if (region && match.status==='not-loaded')
       match=pageToText(region,phrase,guide,env,Math.min(deadline,Date.now()+4800),view.main);
     if (!match.target) return match.status;
     if (match.row) {
       match=matchQuestion([match.row],phrase,stamp,read,children,deadline);
-      if (!match.target) return match.status;
+      if (!match.target) return env.sliced && match.status==='not-loaded' ? 'stale-rows' : match.status;
     } else {
       const text=read(match.target,'AXValue');
       if (typeof text!=='string' || !text.includes(phrase) ||
-          (stamp && !wholeQuestion(text,phrase,stamp))) return 'not-loaded';
+          (stamp && !wholeQuestion(text,phrase,stamp))) return env.sliced ? 'stale-rows' : 'not-loaded';
     }
     if (!current()) return 'inactive';
-    return scroll(match.target)===0 ? 'revealed' : 'no-scroll';
+    env.triedRail=false;
+    if (scroll(match.target)!==0) return 'no-scroll';
+    if (env.frame && region && match.row) {
+      // The AX operation is asynchronous and can succeed on a detached
+      // virtual row. Confirm the same question in the viewport after paint.
+      const until=Math.min(deadline,Date.now()+600);
+      let seen=false;
+      do {
+        pause();
+        if (!current()) return 'inactive';
+        const updated=threadRegion(view.main,read,children,deadline);
+        if (!updated || !env.same(region,updated)) return 'inactive';
+        const rows=visibleRows(region,read,children);
+        const found=rows && matchQuestion(rows.users,phrase,stamp,read,children,deadline);
+        if (found?.status==='ambiguous') return 'ambiguous';
+        const visible=found?.target && inView(region,found.target,env.frame);
+        if (visible && seen) return 'revealed';
+        seen=visible;
+      } while (Date.now()<until);
+      return 'no-scroll';
+    }
+    return 'revealed';
   }
   function close() {
     if (restore && enhanced()===true) setEnhanced(false);
@@ -352,6 +703,19 @@ function run() {
   ObjC.bindFunction('AXUIElementSetAttributeValue',['int',['id','id','id']]);
   ObjC.bindFunction('AXUIElementSetMessagingTimeout',['int',['id','float']]);
   ObjC.bindFunction('AXUIElementPerformAction',['int',['id','id']]);
+  ObjC.import('CoreGraphics');
+  ObjC.bindFunction('AXValueGetValue',['bool',['id','int','void *']]);
+  ObjC.bindFunction('AXUIElementCreateSystemWide',['id',[]]);
+  ObjC.bindFunction('AXUIElementCopyElementAtPosition',['int',['id','float','float','id *']]);
+  const bytes=$.NSMutableData.dataWithLength(16);
+  const frame=node=>{
+    const pos=attr(node,'AXPosition'),size=attr(node,'AXSize');
+    if (!pos || !size || !$.AXValueGetValue(pos,1,bytes.mutableBytes)) return null;
+    const p=$.NSValue.valueWithBytesObjCType(bytes.mutableBytes,'{CGPoint=dd}').pointValue;
+    if (!$.AXValueGetValue(size,2,bytes.mutableBytes)) return null;
+    const s=$.NSValue.valueWithBytesObjCType(bytes.mutableBytes,'{CGSize=dd}').sizeValue;
+    return [p.x,p.y,s.width,s.height];
+  };
   const active = () => $.NSWorkspace.sharedWorkspace.frontmostApplication;
   const app = active();
   if (ObjC.unwrap(app.bundleIdentifier)!=='com.openai.codex') return 'inactive';
@@ -380,7 +744,9 @@ function run() {
     const win = attr(root,'AXFocusedWindow');
     if (!win) return 'inactive';
     const env={
-      sliced:true,
+      sliced:true,attr,frame,
+      nudge:(node,region)=>wheelAtBoundary(node,region,env,win),
+      pressMessage:button=>$.AXUIElementPerformAction(button,$('AXPress')),
       read,children,same:(a,b)=>$.CFEqual(a,b),
       current:()=>{
         if (app.processIdentifier!==active().processIdentifier) return false;

@@ -992,23 +992,33 @@ function stopJump() {
 async function followRound(link,current) {
   if (jumpRequest) await jumpRequest.catch(()=>{});
   const until=Date.now()+30000;
-  let best=Infinity,stalled=0,loadingAt=0,response;
-  for (let step=0;step<42 && Date.now()<until;step++) {
+  // A long thread can take one native step per page. Give a moving
+  // viewport the time budget, even if it needs more than 42 steps.
+  // Track each side separately when a gap has a stationary endpoint.
+  const best=new Map();
+  let stalled=0,response,begin=true,transient=0;
+  while (Date.now()<until) {
     if (!current()) return;
-    jumpRequest=tool('timeline_locate',{round:link.round,key:link.key});
+    jumpRequest=tool('timeline_locate',{round:link.round,key:link.key,begin});
+    begin=false;
     try { response=await jumpRequest; }
     finally { jumpRequest=null; }
     if (!current()) return;
     const {status,near}=response;
+    if (['empty-page','stale-rows','row-order','no-anchor'].includes(status) && transient<2) {
+      await new Promise(resolve=>setTimeout(resolve,180*++transient));
+      continue;
+    }
     if (!['page-limit','history-loading'].includes(status) || !Number.isSafeInteger(near) || near<=0) break;
     const distance=Math.abs(link.round-near);
-    stalled=distance<best ? 0 : stalled+1;
-    best=Math.min(best,distance);
     if (!distance) break;
     const loading=status==='history-loading';
-    if (loading && near!==loadingAt) stalled=0;
-    loadingAt=loading ? near : 0;
-    if (stalled>=(loading ? 9 : 5) || step===41) break;
+    const side=status+(near<link.round ? '-before' : '-after');
+    if (distance<(best.get(side) ?? Infinity)) {
+      best.set(side,distance);
+      stalled=0;
+    } else stalled++;
+    if (stalled>=(loading ? 9 : 5) || Date.now()>=until) break;
     announce.textContent=loading
       ? '已到第 '+near+' 轮附近，正在等待更早的消息…'
       : '已到第 '+near+' 轮附近，正在前往第 '+link.round+' 轮…';
@@ -1090,6 +1100,14 @@ async function jumpToRound(link,trigger,getBox,retrying) {
     inactive:'请切回当前对话窗口后重试。',
     'not-ready':'主对话还没准备好，请稍后重试。',
     'not-loaded':'当前已加载的消息中未找到第 '+link.round+' 轮。',
+    'empty-page':'主对话暂时没有可识别的消息。请等消息显示后重试。',
+    'stale-rows':'主对话正在重新加载，原来的消息位置已变化。请重试。',
+    'row-order':'主对话的消息顺序还不稳定，请稍后重试。',
+    'no-anchor':'无法从当前画面确认会话。请让一条完整提问出现在主对话中后重试。',
+    'text-mismatch':'第 '+link.round+' 轮附近有相似提问，未能核对完整内容。',
+    'no-edge':'主对话暂时没有可用的翻页位置。',
+    'unstable-page':'主对话反复切换位置，已停止定位。',
+    'page-gap':'第 '+link.round+' 轮所在的历史片段还没有加载，请稍后重试。',
     'history-loading':response.near ? '已停在第 '+response.near+' 轮附近。更早的消息仍在加载。' : '主对话正在加载更早的消息，请稍后重试。',
     'page-limit':'本次查找已到上限，可从当前位置继续。',
     timeout:'定位超时，请稍后重试。',

@@ -85,7 +85,7 @@ const tools = [
   },
   {
     name: 'timeline_locate', description: '用户点击轮次时尝试滚动当前窗口到对应消息，无法定位时提供短查找词。',
-    inputSchema: object({ round:number, key:{type:'string'} }), annotations:{...safe,readOnlyHint:false}, _meta: appOnly
+    inputSchema: object({ round:number, key:{type:'string'}, begin:{type:'boolean'} },['round','key']), annotations:{...safe,readOnlyHint:false}, _meta: appOnly
   },
   {
     name: 'timeline_context', title: '读取待整理的问答',

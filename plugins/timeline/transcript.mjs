@@ -106,6 +106,7 @@ const questionLimit = 240;
 function pendingTurn(time,question,turnId) {
   const turn = {time,question,answer:'',pending:true};
   // Host IDs are internal and must not change the shape of manual notes.
+  Object.defineProperty(turn,'promptCount',{value:1,writable:true});
   Object.defineProperty(turn,'turnId',{value:turnId});
   return turn;
 }
@@ -171,6 +172,7 @@ export class Transcript {
           (!attr.parent_turn_id || attr.parent_turn_id===last.turnId)) {
         const question = saved.clipped ? fullTurn(last).question : last.question;
         this.current = pendingTurn(last.time,question,p.turn_id);
+        this.current.promptCount=last.promptCount;
         if (last.firstPromptLength) Object.defineProperty(this.current,'firstPromptLength',{value:last.firstPromptLength});
         if (last.hasImage) Object.defineProperty(this.current,'hasImage',{value:true});
         this.turns[this.turns.length-1] = this.current;
@@ -201,6 +203,7 @@ export class Transcript {
         // host renders them separately. Keep just the original bubble length.
         if (!this.current.firstPromptLength)
           Object.defineProperty(this.current,'firstPromptLength',{value:this.current.question.length});
+        this.current.promptCount++;
         this.current.question += '\n' + question;
         // A choice or correction can arrive after an intermediate answer.
         // Wait for the updated answer before treating this as a finished turn.
