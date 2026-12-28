@@ -164,20 +164,34 @@ function loadingEarlier(edge,read,children) {
 function pageToText(region,phrase,guide,env,deadline,main) {
   const {read,children,current,scroll,pause,same=(a,b)=>a===b}=env;
   let direction=0,lastEdge=null,repeated=0,corrected=false,waitingUntil=0;
-  // Count actual page moves. Waiting for a known loading indicator must
-  // not exhaust the move budget or post additional scroll actions.
+  const started=Date.now();
+  let near=0;
+  const held=env.boundary;
+  if (held && (held.round!==guide.round || !same(held.region,region) || started>=held.until))
+    env.boundary=null;
+  const progress=reason=>({status:env.sliced && near ? reason+':'+near : reason});
+  // Count page moves. A spinner above a mounted page can still be off
+  // screen. Try to expose it once, then wait for the next page.
   for (let step=0;step<18 && Date.now()<deadline;) {
     if (!current()) return {status:'inactive'};
     const rows=visibleRows(region,read,children);
-    if (!rows) return {status:'not-loaded'};
+    if (!rows) {
+      // The old rows may detach before the next page is mounted.
+      if (env.sliced && Date.now()-started<420) {pause();pause();continue;}
+      if (env.boundary) return {status:'history-loading:'+env.boundary.near};
+      return near ? progress('page-limit') : {status:'not-loaded'};
+    }
     if (guide.question) {
       const match=matchQuestion(rows.users,phrase,guide.question,read,children,deadline);
-      if (match.status!=='not-loaded') return match;
+      if (match.status!=='not-loaded') {env.boundary=null;return match;}
     }
     const numbers=rows.users.map(n=>userNumber(n,guide,read,children)).filter(Boolean);
     if (!numbers.length || numbers.some((n,i)=>i && n<=numbers[i-1])) return {status:'not-loaded'};
     const down=guide.round>numbers[numbers.length-1];
     if (!down && guide.round>=numbers[0]) return {status:'not-loaded'};
+    const previous=near;
+    near=down?numbers[numbers.length-1]:numbers[0];
+    if (env.sliced) env.lastKnown=near;
     if (direction && (direction>0)!==down) {
       if (corrected) return {status:'not-loaded'};
       corrected=true;
@@ -186,20 +200,34 @@ function pageToText(region,phrase,guide,env,deadline,main) {
     const items=down ? rows.items.slice().reverse() : rows.items;
     const edge=items.find(n=>['AXGroup','AXStaticText','AXHeading','AXList'].includes(read(n,'AXRole')));
     if (!edge) return {status:'not-loaded'};
-    repeated=lastEdge && same(lastEdge,edge) ? repeated+1 : 0;
-    const waiting=!down && repeated>0 && loadingEarlier(edge,read,children);
+    repeated=lastEdge && previous===near && same(lastEdge,edge) ? repeated+1 : 0;
+    const boundary=!down && loadingEarlier(edge,read,children);
+    // Across RPCs, observe a loading edge without scrolling it repeatedly.
+    // Never block a new destination, a changed page or a new window.
+    if (env.sliced && boundary && env.boundary?.near===near)
+      return progress('history-loading');
+    env.boundary=null;
+    if (env.sliced && (Date.now()-started>=800 || step>=6)) return progress('page-limit');
+    const waiting=boundary && repeated>0;
     if (waiting) {
+      if (env.sliced) return progress('history-loading');
       if (!waitingUntil) waitingUntil=Math.min(deadline,Date.now()+3200);
       if (Date.now()>=waitingUntil) return {status:'history-loading'};
+    } else if (env.sliced && repeated===1) {
+      // Electron sometimes keeps the same virtual rows for one more frame.
+      // Let the first scroll settle before issuing another one.
+      pause();pause();
+      continue;
     } else {
       waitingUntil=0;
       step++;
-      if (repeated>1) return {status:'not-loaded'};
+      if (repeated>1) return env.sliced ? progress('page-limit') : {status:'not-loaded'};
     }
     lastEdge=edge;
     if (!current()) return {status:'inactive'};
     if (Date.now()>=deadline) break;
     if (!waiting && scroll(edge)!==0) return {status:'no-scroll'};
+    if (env.sliced && boundary) env.boundary={region,round:guide.round,near,until:Date.now()+9500};
     for (let tick=0;tick<4;tick++) pause();
     if (!current()) return {status:'inactive'};
     const mounted=threadRegion(main,read,children,deadline);
@@ -210,7 +238,7 @@ function pageToText(region,phrase,guide,env,deadline,main) {
       if (match.status!=='not-loaded') return match;
     }
   }
-  return {status:waitingUntil?'history-loading':'page-limit'};
+  return progress(waitingUntil?'history-loading':'page-limit');
 }
 
 // Hold only the window reference and the ownership of the temporary flag.
@@ -231,15 +259,23 @@ function macSession(win,env) {
     return 'prepared';
   }
   function find(phrase,guide) {
+    env.lastKnown=0;
     const deadline=Date.now()+7750;
     // A virtualized row may disappear between two accessibility calls.
-    // Acquire fresh references once, with the same overall time budget.
+    // Acquire fresh references with the same overall time budget.
     try { return search(phrase,guide,deadline); }
     catch (error) {
-      if (error.message!=='stale' || !current() || Date.now()+200>=deadline) throw error;
-      pause();
-      pause();
-      return search(phrase,guide,deadline);
+      for (let retry=0;retry<3 && error.message==='stale';retry++) {
+        if (!current()) return 'inactive';
+        // A page was already confirmed on this call. Yield to the panel
+        // instead of spending several retries inside a moving AX tree.
+        if (env.sliced && env.lastKnown) return 'page-limit:'+env.lastKnown;
+        if (Date.now()+200>=deadline) break;
+        pause();pause();
+        try {return search(phrase,guide,deadline);} catch (next) {error=next;}
+      }
+      if (error.message==='stale') return 'not-loaded';
+      throw error;
     }
   }
   function search(phrase,guide,deadline) {
@@ -343,7 +379,8 @@ function run() {
   try {
     const win = attr(root,'AXFocusedWindow');
     if (!win) return 'inactive';
-    const session=macSession(win,{
+    const env={
+      sliced:true,
       read,children,same:(a,b)=>$.CFEqual(a,b),
       current:()=>{
         if (app.processIdentifier!==active().processIdentifier) return false;
@@ -354,7 +391,8 @@ function run() {
       setEnhanced:value=>$.AXUIElementSetAttributeValue(root,$('AXEnhancedUserInterface'),$(value)),
       pause:()=>delay(0.04),
       scroll:target=>$.AXUIElementPerformAction(target,$('AXScrollToVisible'))
-    });
+    };
+    const session=macSession(win,env);
     return serve(session,$.NSFileHandle.fileHandleWithStandardInput,$.NSFileHandle.fileHandleWithStandardOutput);
   } catch (_) { return 'unavailable'; }
 }

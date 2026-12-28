@@ -28,6 +28,15 @@ test('a remote click is bound to the current turn and never returns an entire an
   await assert.rejects(locateRound('demo',turns,ref,null),/已变化/);
 });
 
+test('the Linux search hint stays on the initial bubble, even with longer follow-ups',async()=>{
+  const extra='这条补充说明更长，仍应保留最初的目标';
+  for (const [addition,expected] of [[extra,question],[extra+question,answer]]) {
+    const turns=[{question:question+'\n'+addition,firstPromptLength:question.length,answer}];
+    const [ref]=references('demo',turns,1,1);
+    assert.deepEqual(await locateRound('demo',turns,ref,null),{status:'search',phrase:expected});
+  }
+});
+
 test('no automatic copy for repeated, pending, or sensitive turns',async()=>{
   const repeated=[rows[0],rows[0]];
   assert.equal((await locateRound('thread',repeated,link,null)).status,'ambiguous');

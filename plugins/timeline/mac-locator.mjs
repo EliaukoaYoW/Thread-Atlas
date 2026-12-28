@@ -37,9 +37,10 @@ export function createMacLocator({start=launch,idleMs=20000,timeoutMs=8500}={}) 
     child.once('close',failed);
     const output=createInterface({input:child.stdout,crlfDelay:Infinity});
     output.on('line',line=>{
-      if (!worker.resolve || !statuses.has(line)) return failed();
+      const progress=/^(page-limit|history-loading):([1-9]\d{0,8})$/.exec(line);
+      if (!worker.resolve || (!progress && !statuses.has(line))) return failed();
       clearTimeout(worker.timer);
-      worker.resolve(line);
+      worker.resolve(progress ? {status:progress[1],near:Number(progress[2])} : line);
       worker.resolve=null;
       // Bound native allocations as well as idle lifetime.
       if (['inactive','permission','unavailable','not-ready','timeout'].includes(line) ||

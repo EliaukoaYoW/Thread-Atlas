@@ -171,6 +171,7 @@ export class Transcript {
           (!attr.parent_turn_id || attr.parent_turn_id===last.turnId)) {
         const question = saved.clipped ? fullTurn(last).question : last.question;
         this.current = pendingTurn(last.time,question,p.turn_id);
+        if (last.firstPromptLength) Object.defineProperty(this.current,'firstPromptLength',{value:last.firstPromptLength});
         if (last.hasImage) Object.defineProperty(this.current,'hasImage',{value:true});
         this.turns[this.turns.length-1] = this.current;
         // Keep only prompt and transition offsets. Never promote a draft or
@@ -196,6 +197,10 @@ export class Transcript {
       } else if (!this.current.question.endsWith(question)) {
         this.prompts.push(span);
         this.reply = null;
+        // Steering and choice replies belong to the same summary, but the
+        // host renders them separately. Keep just the original bubble length.
+        if (!this.current.firstPromptLength)
+          Object.defineProperty(this.current,'firstPromptLength',{value:this.current.question.length});
         this.current.question += '\n' + question;
         // A choice or correction can arrive after an intermediate answer.
         // Wait for the updated answer before treating this as a finished turn.

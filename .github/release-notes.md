@@ -1,10 +1,10 @@
-## What's new in v0.29.0
+## What's new in v0.30.0
 
-- Open the gear menu and choose **检查更新** to compare the current installation with the latest GitHub release. Checks are manual and use no model allowance.
-- Installer-managed copies can update after confirmation. Each update verifies the selected ZIP against its SHA-256 file and preserves existing summaries, settings and CLI paths. Development copies stay on their own channel.
-- In Linux sessions, click a turn to copy a search phrase, then paste it into Find in the main chat. Local macOS sessions retain automatic scrolling.
+- **Local Mac chats** scroll to a turn without opening Find or touching the clipboard. If older messages are still loading, navigation waits and resumes as they appear. Long jumps can take several seconds.
+- Click a different turn to change the destination. Press Esc in the timeline to stop after the current step. If loading stalls, click **继续定位** when the older messages appear.
+- **Linux sessions** still use copy and paste. When a turn contains several follow-ups, the search phrase now favors the first question. The plugin on the server cannot scroll the desktop window. This release installs no desktop helper.
 
-Use the installer once to upgrade from an earlier release. Run it on the machine that hosts the plugin.
+To update an installer-managed copy of v0.29.0, open the gear menu on the target host, choose **检查更新**, and confirm the upgrade. For older versions, run the installer on that host.
 
 ## Install with Codex
 
@@ -25,13 +25,13 @@ For manual installation on macOS, download **thread-atlas.zip** under Assets. Ch
 
 New installations use your ChatGPT allowance to summarize selected conversation excerpts. For local summaries only, use `sh Install.command --local-only`.
 
-## v0.29.0 更新内容
+## v0.30.0 更新内容
 
-- 在齿轮设置中查看版本和运行环境，点击 **检查更新** 才会查询 GitHub，不消耗模型额度。
-- 通过安装包安装的正式版可在确认后升级。更新时校验指定版本的 ZIP 和 SHA-256，保留摘要、设置与 CLI 路径。开发版仅检查版本。
-- Linux 会话中点击轮次可复制定位词，回到主对话按 ⌘F 或 Ctrl+F 粘贴查找。Mac 本机会话保留自动滚动。
+- **Mac 本机会话**只滚动主对话，不弹出查找框，也不改动剪贴板。遇到加载边界时会等待消息出现，再继续定位。距离较远时需要多等几秒。
+- 直接点击另一轮即可更换目标。在时间线内按 Esc 可停止后续滚动。若客户端迟迟未加载，等旧消息出现后点 **继续定位**。
+- **Linux 会话**仍使用复制定位词。一轮中有多次补充时，优先从最初的问题选词。服务器上的插件不能直接滚动桌面窗口，本版不安装常驻助手。
 
-旧版需在运行插件的设备上用安装包升级一次。
+通过安装包安装的 v0.29.0 可在对应环境的时间线设置中点 **检查更新** 并确认升级。更早版本请在运行插件的设备上使用安装包升级。
 
 ## 交给 Codex 安装
 

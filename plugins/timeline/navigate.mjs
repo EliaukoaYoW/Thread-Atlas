@@ -33,18 +33,24 @@ function questionStamp(text) {
 // only exact whole-message variants, never an arbitrary substring.
 const plain=text=>text.replace(/\*\*([^*]+)\*\*/g,'$1');
 const visible=text=>plain(readable(text)).replace(/\s/g,'');
+const bubble=t=>t.question.slice(0,t.firstPromptLength);
 export function chooseAnchor(turns,round,forSearch=false) {
   const t = fullTurn(turns[round-1]);
   if (t.pending || skipRecording(t.question) || unsafe.test(t.question) || unsafe.test(t.answer)) return null;
-  const decoded=readable(t.question);
-  if (unsafe.test(plain(decoded)) || skipRecording(plain(decoded))) return null;
+  const question=bubble(t);
+  const all=readable(t.question);
+  if (unsafe.test(plain(all)) || skipRecording(plain(all))) return null;
+  const decoded=question===t.question ? all : readable(question);
+  if (question!==t.question && (unsafe.test(plain(decoded)) || skipRecording(plain(decoded)))) return null;
   const questions=phrases(decoded);
   // The desktop Find box cannot use the native whole-bubble signature.
   // Avoid strings repeated within the same answer or quoted in other turns.
   if (forSearch) {
     const answer=plain(readable(t.answer));
     if (unsafe.test(answer)) return null;
-    const text=plain(decoded)+'\n'+answer;
+    // Later steering messages are separate bubbles. Check them for
+    // collisions, but never promote their text above the original prompt.
+    const text=plain(all)+'\n'+answer;
     const candidates=[...questions,...phrases(answer)];
     const remaining=new Set(candidates.filter(s=>text.includes(s) && text.indexOf(s)===text.lastIndexOf(s)));
     for (let i=0;i<turns.length && remaining.size;i++) {
@@ -61,12 +67,12 @@ export function chooseAnchor(turns,round,forSearch=false) {
     (other.question.includes(phrase) || other.answer.includes(phrase)));
   // A quote can contain every phrase without being the same user message.
   // Identical prompts, including clipped previews, still need a unique reply.
-  const preview=visible(turns[round-1].question);
-  const duplicate=turns.some((other,i)=>i!==round-1 && visible(other.question)===preview);
-  if (questions.length && t.question.length<=8192 && !duplicate) {
-    const common=questions.filter(s=>t.question.includes(s));
+  const preview=visible(bubble(turns[round-1]));
+  const duplicate=turns.some((other,i)=>i!==round-1 && visible(bubble(other))===preview);
+  if (questions.length && question.length<=8192 && !duplicate) {
+    const common=questions.filter(s=>question.includes(s));
     const phrase=common.find(unique) || questions.find(unique);
-    const variants=new Set([t.question,decoded,plain(decoded),plain(t.question)]);
+    const variants=new Set([question,decoded,plain(decoded),plain(question)]);
     return {phrase:phrase||common[0]||questions[0],distinct:!!phrase,question:[...variants].flatMap(questionStamp)};
   }
   // Equivalent renderings must not be distinguished by formatting alone.
@@ -94,7 +100,7 @@ function directionGuide(turns,round) {
   for (let i=0;i<turns.length;i++) {
     const t=turns[i];
     if (t.index?.sensitive || skipRecording(t.question) || unsafe.test(t.question) || unsafe.test(t.answer)) continue;
-    const id=prefixId(readable(t.question));
+    const id=prefixId(readable(bubble(t)));
     if (id) seen.set(id,seen.has(id) ? 0 : i+1);
   }
   const start=Math.max(1,Math.min(round-1500,turns.length-2999));
@@ -117,5 +123,8 @@ export async function locateRound(id,turns,{round,key},reveal=searchOnly ? null 
   const guide=directionGuide(turns,round);
   if (anchor.question) guide.question=anchor.question;
   const status=await reveal(anchor.phrase,guide);
-  return status==='revealed' ? {status} : {status,phrase:anchor.phrase};
+  if (status==='revealed') return {status};
+  const result={status:status?.status ?? status,phrase:anchor.phrase};
+  if (status?.near && Object.values(guide.markers).includes(status.near)) result.near=status.near;
+  return result;
 }

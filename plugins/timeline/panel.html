@@ -205,7 +205,8 @@
   .summary .subject,.summary .copy{user-select:text}
   .summary .copy{cursor:text}
   .roundLink[aria-busy=true],.rounds[aria-busy=true]{color:var(--focus)}
-  main.locating :is(.roundLink,.rounds.direct){cursor:progress}
+  main.locating [aria-busy=true]{cursor:progress}
+  #actionStatus.jumpHint{position:fixed;inset:auto 0 16px;margin:auto;width:fit-content;max-width:calc(100% - 28px);height:auto;clip-path:none;pointer-events:none;padding:8px 13px;border-radius:12px;color:var(--paper);background:var(--ink);font-size:var(--small);text-align:center;text-wrap:balance}
   .sent .out,[aria-busy=true] .out{font-size:0;width:13px;display:inline-flex;align-items:center;justify-content:center}
   .sent .out::after{content:"✓";font-size:14px;color:var(--accent)}
   [aria-busy=true] .out::after{content:"";width:9px;height:9px;border:1.5px solid var(--focus);border-right-color:transparent;border-radius:50%}
@@ -974,20 +975,67 @@ function jumpAction(className,icon,label) {
   button.append(el('span','',label));
   return button;
 }
+let jumpRequest;
+function stopJump() {
+  if (!activeJump) return;
+  const {trigger,retrying,hint}=activeJump;
+  activeJump=null;
+  clearTimeout(hint);
+  retrying?.replaceChildren();
+  trigger.removeAttribute('aria-busy');
+  main.classList.remove('locating');
+  announce.classList.remove('jumpHint');
+  announce.textContent='';
+}
+// Only one native step can own the window. A newer click supersedes all
+// queued steps and UI feedback, including a rapid A → B → A sequence.
+async function followRound(link,current) {
+  if (jumpRequest) await jumpRequest.catch(()=>{});
+  const until=Date.now()+30000;
+  let best=Infinity,stalled=0,loadingAt=0,response;
+  for (let step=0;step<42 && Date.now()<until;step++) {
+    if (!current()) return;
+    jumpRequest=tool('timeline_locate',{round:link.round,key:link.key});
+    try { response=await jumpRequest; }
+    finally { jumpRequest=null; }
+    if (!current()) return;
+    const {status,near}=response;
+    if (!['page-limit','history-loading'].includes(status) || !Number.isSafeInteger(near) || near<=0) break;
+    const distance=Math.abs(link.round-near);
+    stalled=distance<best ? 0 : stalled+1;
+    best=Math.min(best,distance);
+    if (!distance) break;
+    const loading=status==='history-loading';
+    if (loading && near!==loadingAt) stalled=0;
+    loadingAt=loading ? near : 0;
+    if (stalled>=(loading ? 9 : 5) || step===41) break;
+    announce.textContent=loading
+      ? '已到第 '+near+' 轮附近，正在等待更早的消息…'
+      : '已到第 '+near+' 轮附近，正在前往第 '+link.round+' 轮…';
+    const delay=loading ? Math.min(1000,180*2**stalled) : 45;
+    await new Promise(resolve=>setTimeout(resolve,delay));
+  }
+  return response;
+}
 async function jumpToRound(link,trigger,getBox,retrying) {
-  if (activeJump || link.pending) return;
+  if (activeJump?.trigger===trigger || link.pending) return;
   const row=trigger.closest('.node');
   if (preview) {
     getBox()?.querySelector('.jumpResult')?.replaceChildren('离线示例仅显示索引。请在会话中点击轮次定位。');
     return;
   }
+  stopJump();
   clearConfirmation();
   // Keep this round's controls in place until the retry completes.
   if (retrying) {
     for (const action of retrying.querySelectorAll('button')) action.disabled=true;
   } else lastResult?.replaceChildren();
   lastResult=null;
-  activeJump=trigger;
+  const job={trigger,retrying};
+  activeJump=job;
+  const current=()=>activeJump===job && !document.hidden && !suspended && !signal.aborted &&
+    trigger.isConnected && row.isConnected && !trigger.closest('[hidden]');
+  job.hint=setTimeout(()=>{if (current()) announce.classList.add('jumpHint');},450);
   main.classList.add('locating');
   trigger.setAttribute('aria-busy','true');
   const copying=searchOnly();
@@ -995,7 +1043,8 @@ async function jumpToRound(link,trigger,getBox,retrying) {
   announce.textContent=copying ? '正在获取定位词' : '正在定位第 '+link.round+' 轮';
   let response;
   try {
-    response=await tool('timeline_locate',{round:link.round,key:link.key});
+    response=await followRound(link,current);
+    if (!current() || !response) return;
     // Only an explicit click on a copy control can write the clipboard.
     // Never copy a delayed result after the tab, round or view has changed.
     if (copying && response.status==='search' && response.phrase) {
@@ -1008,14 +1057,12 @@ async function jumpToRound(link,trigger,getBox,retrying) {
         response.status='copy-denied';
       }
     }
+    if (!current()) return;
   } catch {
+    if (!current()) return;
     response={status:'disconnected'};
   } finally {
-    retrying?.replaceChildren();
-    activeJump=null;
-    main.classList.remove('locating');
-    trigger.removeAttribute('aria-busy');
-    announce.textContent='';
+    if (activeJump===job) stopJump();
   }
   // Filtering, a manual collapse or a new revision may have removed the row.
   if (!trigger.isConnected || !row.isConnected || trigger.closest('[hidden]')) return;
@@ -1043,7 +1090,7 @@ async function jumpToRound(link,trigger,getBox,retrying) {
     inactive:'请切回当前对话窗口后重试。',
     'not-ready':'主对话还没准备好，请稍后重试。',
     'not-loaded':'当前已加载的消息中未找到第 '+link.round+' 轮。',
-    'history-loading':'主对话正在加载更早的消息，请稍后重试。',
+    'history-loading':response.near ? '已停在第 '+response.near+' 轮附近。更早的消息仍在加载。' : '主对话正在加载更早的消息，请稍后重试。',
     'page-limit':'本次查找已到上限，可从当前位置继续。',
     timeout:'定位超时，请稍后重试。',
     'no-scroll':'已找到消息，窗口未响应滚动请求。',
@@ -1054,7 +1101,7 @@ async function jumpToRound(link,trigger,getBox,retrying) {
   const actions=el('div','jumpActions');
   result.replaceChildren(note);
   if (status!=='no-phrase' && status!=='unsupported' && !(copying && phrase)) {
-    const retry=jumpAction('retryJump','retry',status==='page-limit'?'继续查找':'重试');
+    const retry=jumpAction('retryJump','retry',status==='history-loading' && response.near ? '继续定位' : status==='page-limit'?'继续查找':'重试');
     retry.onclick=()=>{
       const button=item || trigger;
       button.focus({preventScroll:true});
@@ -1949,6 +1996,11 @@ document.addEventListener('keydown',event => {
     return;
   }
   if (key === 'Escape') {
+    if (activeJump) {
+      event.preventDefault();
+      stopJump();
+      return;
+    }
     if (target.matches('.manualNote')) {
       event.preventDefault();
       target.parentElement.querySelector('.closeManual')?.click();
@@ -2068,7 +2120,8 @@ function show(data,force=false) {
   const firstContent = !snapshot?.total && data.total;
   snapshot = data;
   if (!preview) $('#locateHelp').textContent=searchOnly()
-    ? '点轮次复制定位词。'+findHint : '点轮次跳到主对话。多轮合并时，先选具体轮次。';
+    ? '插件在 Linux 上运行，无法直接滚动桌面主对话。点轮次复制定位词。'+findHint
+    : '点轮次跳到主对话。加载更早的消息时会等待并继续。可点另一轮换目标，或在时间线内按 Esc 停止。';
   indexBrief(data,updated);
   if (timer) schedulePoll();
   updateHint();
@@ -2255,6 +2308,7 @@ function releaseWatch() {
   send({id:-(++seq),method:'tools/call',params:{name:'timeline_refresh',arguments:{watch:watchId,release:true}}});
 }
 function suspend() {
+  stopJump();
   visibilityEpoch++;
   clearNavigation();
   cancelFirstRead();
@@ -2309,6 +2363,7 @@ function receive(event) {
   }
 }
 signal.addEventListener('abort',()=>{
+  stopJump();
   ++generation;
   clearPoll();
   releaseWatch();
