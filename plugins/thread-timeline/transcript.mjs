@@ -1,0 +1,326 @@
+import { closeSync, constants, createReadStream, fstatSync, openSync, readSync } from 'node:fs';
+import { attachment, fullTurn, requestSignature, turnSignature } from './turn-data.mjs';
+import { skipRecording, unsafe } from './semantics.mjs';
+import { lstat, readdir } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { homedir } from 'node:os';
+
+// Local stdio servers may receive PLUGIN_DATA but not the parent's CODEX_HOME.
+const data = process.env.PLUGIN_DATA || '';
+const installedHome = /[/\\]plugins[/\\]data[/\\]agent-plugins[/\\][^/\\]+$/.test(data)
+  ? resolve(data, '../../../..') : null;
+export const home = process.env.CODEX_HOME || installedHome || join(homedir(), '.codex');
+const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
+
+// Only the host can select the thread. Never take a path or session from tool arguments.
+export function threadId(meta = {}) {
+  let turn = meta?.['x-codex-turn-metadata'];
+  if (typeof turn === 'string') {
+    try { turn = JSON.parse(turn); } catch { turn = null; }
+  }
+  const ids = [meta?.threadId, meta?.['openai/threadId'], turn?.thread_id].filter(Boolean);
+  if (!ids.length || ids.some(id => typeof id !== 'string' || !uuid.test(id) || id !== ids[0])) {
+    throw new Error('没有收到唯一的本地会话标识。请在目标 Codex 会话里打开时间线。');
+  }
+  return ids[0].toLowerCase();
+}
+
+async function locate(id, root) {
+  // UUIDv7 encodes the creation time. Allow day boundaries, including a timezone change.
+  const stamp = parseInt(id.replaceAll('-', '').slice(0, 12), 16);
+  const days = [0, -1, 1].map(n => new Date(stamp + n * 86400000));
+  for (const d of days) {
+    const dir = join(root, 'sessions', ...d.toISOString().slice(0, 10).split('-'));
+    const names = await readdir(dir, { withFileTypes: true }).catch(e => {
+      if (e.code === 'ENOENT') return [];
+      throw e;
+    });
+    const file = names.find(f => f.isFile() && f.name.startsWith('rollout-') && f.name.endsWith('-' + id + '.jsonl'));
+    if (file) return join(dir, file.name);
+  }
+  throw new Error('找不到当前会话的本地记录。请确认此对话在本机运行且已保存。');
+}
+
+function messageText(item) {
+  return (item.content || []).filter(c => c.type?.toLowerCase() === 'text')
+    .map(c => c.text).join('\n').trim();
+}
+
+function requestText(text) {
+  // A response annotation quotes the assistant. The request starts after that
+  // quote. A choice dialog similarly contains generated prompts and opaque IDs.
+  const raw = text.trim();
+  const choice = raw.match(/^<send_user_message_question_reply>\s*([\s\S]*?)\s*<\/send_user_message_question_reply>$/);
+  if (choice) {
+    try {
+      const replies = JSON.parse(choice[1]);
+      if (Array.isArray(replies)) {
+        const answers = replies.map(r => r?.answer).filter(a => typeof a === 'string' && a.trim());
+        if (answers.length) return answers.join('\n');
+      }
+    } catch { /* Preserve ordinary text that only resembles an envelope. */ }
+  }
+  return raw.replace(/^# Files mentioned by the user:[\s\S]*?## My request:\s*/i, '')
+    .replace(/^# Context from my IDE setup:[\s\S]*?## My request for Codex:\s*/i, '')
+    .replace(/^# Response annotations:[\s\S]*?<\/response-annotations>\s*## My request:\s*/i,'').trim();
+}
+
+// Materialise only the JSONL records contributing to this turn. A complete
+// signature is checked before any text is used, including after file rotation.
+function materialize(source,spans,turnId,signature) {
+  const stale = '这轮问答已变化，请刷新时间线。';
+  const fd = openSync(source.file,constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    if (fstatSync(fd).ino !== source.ino) throw new Error(stale);
+    const log = new Transcript(source.id);
+    log.verified = true;
+    log.activeId = turnId;
+    for (const [offset,length] of spans) {
+      const buffer = Buffer.allocUnsafe(length);
+      for (let pos=0;pos<length;) {
+        const n = readSync(fd,buffer,pos,length-pos,offset+pos);
+        if (!n) throw new Error(stale);
+        pos += n;
+      }
+      log.ingest(JSON.parse(buffer.toString('utf8')));
+    }
+    const item = log.turns[0];
+    if (!item || turnSignature(item)!==signature) throw new Error(stale);
+    return item;
+  } finally { closeSync(fd); }
+}
+
+// V8 substring views can pin the whole input string. Detach the small
+// extraction windows and never close over raw event objects.
+function windowText(text,limit) {
+  const head = Math.floor(limit*0.65);
+  const value = text.length <= limit ? text :
+    text.slice(0,head)+'\n…\n'+text.slice(head+3-limit);
+  return Buffer.from(value).toString('utf8');
+}
+function makeLoader(source,spans,turnId,signature) {
+  return ()=>materialize(source,spans,turnId,signature);
+}
+
+const questionLimit = 240;
+function pendingTurn(time,question,turnId) {
+  const turn = {time,question,answer:'',pending:true};
+  // Host IDs are internal and must not change the shape of manual notes.
+  Object.defineProperty(turn,'turnId',{value:turnId});
+  return turn;
+}
+
+// Accept user-visible events only. Deliberately ignore response_item (including
+// environment instructions), private reasoning, command output and progress messages.
+export class Transcript {
+  turns = [];
+  current = null;
+  activeId = null;
+  interrupted = null;
+  verified = false;
+  constructor(id,source=null) {
+    this.id = id;
+    this.source = source;
+    // A turn can be active before its first visible message and after its
+    // final answer, until the host commits task_complete.
+    Object.defineProperty(this.turns,'busy',{get:()=>!!(this.activeId || this.current)});
+  }
+
+  compact(end) {
+    const t = this.current;
+    if (!this.source || !t) return;
+    const signature = turnSignature(t);
+    const request = requestSignature(t);
+    const sensitive = skipRecording(t.question) || unsafe.test(t.question) || unsafe.test(t.answer);
+    const spans = [...this.prompts,this.reply,end].filter(Boolean);
+    // Replay starts at the original prompt, even if later attempts have new IDs.
+    const load = makeLoader(this.source,spans,this.initialTurnId,signature);
+    const bytes = spans.reduce((sum,span)=>sum+span[1],0);
+    Object.defineProperty(t,'index',{value:{signature,request,sensitive,load,bytes}});
+    t.question = windowText(t.question,questionLimit);
+    t.answer = windowText(t.answer,960);
+    this.prompts = this.reply = null;
+  }
+
+  ingest({ type, timestamp, payload: p },span) {
+    if (type === 'session_meta') {
+      if ((p.id || p.session_id) !== this.id) throw new Error('记录与会话标识不匹配。');
+      this.verified = true;
+      return;
+    }
+    if (type !== 'event_msg' || !this.verified) return;
+    if (p.type === 'thread_rolled_back') {
+      if (Number.isSafeInteger(p.num_turns) && p.num_turns > 0) this.turns.splice(-p.num_turns);
+      this.current = null;
+      this.activeId = null;
+      this.interrupted = null;
+      return;
+    }
+    if (p.type === 'task_started') {
+      this.compact();
+      this.current = null;
+      this.activeId = p.turn_id;
+      // A client restart can resume a task without another UserMessage. Only
+      // the next task may claim the interrupted turn, and only by host signal.
+      const saved = this.interrupted;
+      this.interrupted = null;
+      const last = this.turns.at(-1);
+      const attr = p.turn_attribution;
+      if (saved && last?.aborted && p.turn_id && attr?.turn_trigger==='resume_interrupted_task' &&
+          (!attr.turn_id || attr.turn_id===p.turn_id) &&
+          (!attr.parent_turn_id || attr.parent_turn_id===last.turnId)) {
+        const question = saved.clipped ? fullTurn(last).question : last.question;
+        this.current = pendingTurn(last.time,question,p.turn_id);
+        if (last.hasImage) Object.defineProperty(this.current,'hasImage',{value:true});
+        this.turns[this.turns.length-1] = this.current;
+        // Keep only prompt and transition offsets. Never promote a draft or
+        // final message from an abandoned attempt into the resumed answer.
+        this.prompts = saved.prompts;
+        this.prompts.push(saved.end,span);
+        this.reply = null;
+      }
+      return;
+    }
+    const item = p.type === 'item_completed' ? p.item : null;
+    if (item?.type === 'UserMessage' || p.type === 'user_message') {
+      const question = requestText(item ? messageText(item) : p.message || '') || attachment;
+      const hasImage = item ? item.content?.some(c=>/^(?:local_?|input_?)?image$/i.test(c.type)) :
+        [p.images,p.local_images,p.localImages].some(list=>Array.isArray(list) && list.length>0);
+      if (!this.current) {
+        this.interrupted = null;
+        this.prompts = [span];
+        this.reply = null;
+        this.initialTurnId = p.turn_id || this.activeId;
+        this.current = pendingTurn(timestamp,question,this.initialTurnId);
+        this.turns.push(this.current);
+      } else if (!this.current.question.endsWith(question)) {
+        this.prompts.push(span);
+        this.reply = null;
+        this.current.question += '\n' + question;
+        // A choice or correction can arrive after an intermediate answer.
+        // Wait for the updated answer before treating this as a finished turn.
+        this.current.answer = '';
+        this.current.pending = true;
+      }
+      // A legacy user_message may duplicate the text but be the only event
+      // carrying image metadata. Keep its offset for on-demand replays.
+      if (hasImage && !this.current.hasImage && (!p.turn_id || p.turn_id===this.current.turnId)) {
+        Object.defineProperty(this.current,'hasImage',{value:true});
+        if (this.prompts.at(-1)!==span) this.prompts.push(span);
+      }
+      return;
+    }
+    if (!this.current) {
+      if (['task_complete','turn_aborted'].includes(p.type) && (!p.turn_id || p.turn_id===this.activeId))
+        this.activeId=null;
+      return;
+    }
+    if (p.turn_id && this.current.turnId && p.turn_id !== this.current.turnId) return;
+    if (item?.type === 'AgentMessage' && item.phase === 'final_answer') {
+      this.reply = span;
+      this.current.answer = messageText(item);
+      this.current.pending = false;
+    } else if (p.type === 'agent_message' && (!p.phase || p.phase === 'final_answer')) {
+      this.reply = span;
+      this.current.answer = p.message || '';
+      this.current.pending = false;
+    } else if (p.type === 'task_complete' || p.type === 'turn_aborted') {
+      if (p.type === 'task_complete' && p.last_agent_message) {
+        this.current.answer = p.last_agent_message;
+        this.reply = null;
+      }
+      this.current.aborted = p.type === 'turn_aborted';
+      if (this.current.aborted) {
+        this.interrupted = {prompts:this.prompts,end:span,clipped:this.current.question.length>questionLimit};
+      }
+      Object.defineProperty(this.current,'completedAt',{value:Date.parse(timestamp)});
+      this.current.pending = false;
+      this.compact(span);
+      this.current = null;
+      this.activeId = null;
+    }
+  }
+}
+
+// The session can be very large. Only parse complete appended lines, retaining
+// the byte offset of the last newline so a partial UTF-8 write can be retried.
+export function createReader(root = home) {
+  const recent = new Map();
+  async function read(id,{force=false}={}) {
+    if (!uuid.test(id)) throw new Error('会话标识无效。');
+    const previous = recent.get(id);
+    const file = (!force && previous?.file) || await locate(id, root);
+    let info;
+    try { info=await lstat(file); }
+    catch (error) {
+      // Re-resolve the thread after the watched file has moved.
+      if (!force && previous && error.code==='ENOENT') return read(id,{force:true});
+      throw error;
+    }
+    if (!info.isFile()) throw new Error('会话文件无效。');
+    const {ino,size,mtimeMs}=info;
+    const cache = !force && previous?.ino === ino && (previous.size < size || (previous.size === size && previous.mtimeMs === mtimeMs))
+      ? previous : { file, ino, offset: 0, log: new Transcript(id,{file,ino,id}) };
+    if (cache.offset < size) {
+      let tail = [];
+      let skipped = 0;
+      // Large attachments and internal responses frequently occupy a single
+      // line. Discard their chunks before constructing a complete JSON string.
+      const ignore = bytes => /^\s*\{\s*(?:"timestamp"\s*:\s*"[^"]+"\s*,\s*)?"type"\s*:\s*"(?:response_item|turn_context|compacted)"/.test(bytes.toString('utf8',0,144));
+      for await (const chunk of createReadStream(file, { start: cache.offset, end: size - 1 })) {
+        let start = 0;
+        for (let end; (end = chunk.indexOf(10, start)) !== -1; start = end + 1) {
+          if (skipped) {
+            cache.offset += skipped+end-start+1;
+            skipped = 0;
+            continue;
+          }
+          const line = tail.length ? Buffer.concat([...tail, chunk.subarray(start, end)]) : chunk.subarray(start, end);
+          tail = [];
+          const offset = cache.offset;
+          cache.offset += line.length + 1;
+          if (ignore(line)) continue;
+          let event;
+          try { event = JSON.parse(line.toString()); } catch { continue; }
+          cache.log.ingest(event,[offset,line.length]);
+        }
+        if (start < chunk.length) {
+          const rest = chunk.subarray(start);
+          if (skipped) skipped += rest.length;
+          else if (!tail.length && ignore(rest)) skipped = rest.length;
+          else if (tail.length===1 && tail[0].length<144 && ignore(Buffer.concat([tail[0],rest.subarray(0,144)]))) {
+            skipped = tail[0].length+rest.length;
+            tail = [];
+          } else tail.push(rest);
+        }
+      }
+    }
+    if (!cache.log.verified) throw new Error('尚未读到当前会话的有效记录。');
+    if (previous && cache!==previous) clearTimeout(previous.timer);
+    recent.delete(id);
+    recent.set(id, Object.assign(cache, { size, mtimeMs }));
+    clearTimeout(cache.timer);
+    cache.timer = setTimeout(()=>{ if (recent.get(id)===cache) recent.delete(id); },5*60*1000);
+    cache.timer.unref();
+    // Bound idle memory even when a single server handles multiple chats.
+    if (recent.size > 2) {
+      const oldest = recent.keys().next().value;
+      clearTimeout(recent.get(oldest).timer);
+      recent.delete(oldest);
+    }
+    return cache.log.turns;
+  }
+  // A sleeping panel may outlive the five-minute reader cache. Give it
+  // only a file identity, never a reference to the transcript or its turns.
+  read.stamp=id=>{
+    const cached=recent.get(id);
+    if (!cached) return;
+    const {file,ino,size,mtimeMs}=cached;
+    return {file,ino,size,mtimeMs};
+  };
+  read.clear=()=>{
+    for (const cached of recent.values()) clearTimeout(cached.timer);
+    recent.clear();
+  };
+  return read;
+}

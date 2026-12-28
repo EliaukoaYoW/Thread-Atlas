@@ -1,0 +1,83 @@
+"""Build an installable local marketplace without developer files or profiles."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
+
+ROOT = Path(__file__).resolve().parents[1]
+PLUGIN = "plugins/thread-timeline"
+CATALOG = ".agents/plugins/marketplace.json"
+MARKET = "thread-atlas"
+MODULES = """
+automatic backfill background-mode codex-cli continuity decision directory focus icon
+lifecycle mac-locator navigate overview preferences review-worker review runtime scheduler
+semantics server sleep summary title transcript turn-data
+""".split()
+ASSETS = ["plugin.json", "mcp.json", "panel.html", "reveal-mac.js",
+          "assets/timeline.png", "assets/timeline.svg"]
+FILES = ["Install.command", "install.mjs", "background.mjs", "README.md", "README.en.md",
+         "PRIVACY.md", "docs/INSTALL.md", CATALOG]
+FILES += ["docs/images/" + name + ".png" for name in ("overview", "history", "topics", "settings")]
+FILES += [PLUGIN + "/" + name for name in ASSETS + [m + ".mjs" for m in MODULES]]
+
+
+def contents():
+    entries = {}
+    for path in FILES:
+        src = ROOT / path
+        if src.resolve() != src or not src.is_file():
+            raise ValueError("Expected regular release file: " + path)
+        entries[path] = src.read_bytes()
+    catalog = json.loads(entries[CATALOG])
+    catalog["plugins"] = [p for p in catalog["plugins"] if p["name"] == "thread-timeline"]
+    if len(catalog["plugins"]) != 1 or catalog["plugins"][0]["source"]["path"] != "./" + PLUGIN:
+        raise ValueError("Unexpected plugin catalogue")
+    if catalog["name"] != MARKET or catalog["interface"]["displayName"] != "Thread Atlas":
+        raise ValueError("Unexpected marketplace")
+    entries[CATALOG] = (json.dumps(catalog, ensure_ascii=False, indent=2) + "\n").encode()
+    guard = f"plugins/cache/{MARKET}/thread-timeline".encode()
+    if entries[PLUGIN + "/server.mjs"].count(guard) != 1:
+        raise ValueError("Check the cache guard before packaging")
+    for name, payload in entries.items():
+        if name.endswith(".png"):
+            continue
+        text = payload.decode("utf-8")
+        if re.search(r"/Users/[^/\s]+/|/private/tmp/|/home/[^/\s]+/", text):
+            raise ValueError("Review a local path in " + name)
+        if name.endswith(".md"):
+            for link in re.findall(r'(?:\]\(|src=")([^)"\s#]+)', text):
+                if link.startswith("https://"):
+                    continue
+                target = (ROOT / name).parent / link
+                rel = target.resolve().relative_to(ROOT).as_posix()
+                if rel not in entries and not any(f.startswith(rel + "/") for f in entries):
+                    raise ValueError(f"Missing {name} target: {link}")
+    return entries
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, default=ROOT / "dist")
+    args = parser.parse_args()
+    entries = contents()
+    version = json.loads(entries[PLUGIN + "/plugin.json"])["version"]
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise ValueError("Invalid plugin version")
+    args.out.mkdir(parents=True, exist_ok=True)
+    dest = args.out / f"thread-atlas-{version}.zip"
+    with ZipFile(dest, "w") as archive:
+        for name in sorted(entries):
+            item = ZipInfo("Thread-Atlas/" + name, (2026, 1, 1, 0, 0, 0))
+            item.create_system = 3
+            item.external_attr = (0o100755 if name == "Install.command" else 0o100644) << 16
+            archive.writestr(item, entries[name], compress_type=ZIP_DEFLATED, compresslevel=9)
+    digest = hashlib.sha256(dest.read_bytes()).hexdigest()
+    dest.with_suffix(".zip.sha256").write_text(f"{digest}  {dest.name}\n", encoding="ascii")
+    print(f"{dest}  {len(entries)} files  {dest.stat().st_size} bytes  {MARKET}")
+    print("SHA-256", digest)
+
+
+if __name__ == "__main__":
+    main()

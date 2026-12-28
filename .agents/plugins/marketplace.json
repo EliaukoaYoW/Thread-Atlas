@@ -1,0 +1,20 @@
+{
+  "name": "thread-atlas",
+  "interface": {
+    "displayName": "Thread Atlas"
+  },
+  "plugins": [
+    {
+      "name": "thread-timeline",
+      "source": {
+        "source": "local",
+        "path": "./plugins/thread-timeline"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

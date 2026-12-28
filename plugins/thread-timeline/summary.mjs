@@ -1,0 +1,505 @@
+import { choiceParts, supportedReason } from './decision.mjs';
+import { bindingKey, topicHint } from './overview.mjs';
+import { adoption, contextualTopic } from './continuity.mjs';
+import { groupIssues, plain, subject } from './lifecycle.mjs';
+import { imageOnly, revisionOf, rangeSignature, turnSignature, requestSignature, selectedTurns, members } from './turn-data.mjs';
+export { fingerprint, turnSignature } from './turn-data.mjs';
+import { focusNote, headline, titleIssue } from './title.mjs';
+
+import { classify, confirmedCause, failed, openIssue, unresolved, passed, conjecture, suggestion,
+  measurements, finding, methodScore, reporting, unsafe } from './semantics.mjs';
+
+export const states = ['已处理', '已验证', '仅建议', '待跟进', '已答复', '已中断', '进行中'];
+export const clip = (s, n) => s.length <= n ? s : s.slice(0, n - 1).trimEnd() + '…';
+// Quoted answers, section titles and example lists are not evidence that
+// something happened. Keep these out of the evidence used in the index.
+function evidence(s) {
+  let example = false;
+  return s.split('\n').filter(line => {
+    const row = line.trim();
+    if (!row) return true;
+    if (example && /^(?:\d+[.、)]|[-*+]\s|>)/.test(row)) return false;
+    example = /^(?:例如|比如|举例|示例|for example|example).{0,100}[：:]$/i.test(row);
+    return !example && !/^(?:#{1,6}\s|>|:codex-annotation\{)/.test(row);
+  }).join('\n');
+}
+const parts = s => plain(evidence(s)).split(/\n+|(?<=[。！？!?])|(?<=\.)\s+/u)
+  .filter(x => x.trim().length > 2 && !x.startsWith('|')).map(x => x.trim());
+// Separate a concrete change from adjacent test or delivery clauses without
+// splitting the steps of a method (e.g. "记录条目，随后恢复偏移").
+function clauses(text) {
+  // Don't break a hypothetical into a proposed condition and a fake result.
+  if (/^(?:如果|假如|若|假设|if\b)/i.test(text) || suggestion.test(text)) return [text];
+  const rows = [];
+  for (const part of text.split(/[；;]/u)) {
+    let current = '';
+    for (const fragment of part.split(/(?<=[，,])\s*/u)) {
+      const next = fragment.replace(/[，,]$/,'');
+      const split = passed(next) || failed.test(next) || openIssue.test(next) ||
+        /^(?:已(?:更新|安装|部署|发布)(?:到|至|版本|完成)|已发版|已(?:将|把|改为|改用|采用|切换|替换))/.test(next) ||
+        ((reporting(current) || confirmedCause(current) || revoked.test(current)) && /^(?:改为|改用|采用|使用|通过|换成|切换|替换)/.test(next));
+      if (current && split && !choiceParts(current+next)) {
+        rows.push(current.trim().replace(/[，,]$/,''));
+        current = '';
+      }
+      current += fragment;
+    }
+    if (current.trim()) rows.push(current.trim());
+  }
+  return rows;
+}
+const replaceAttempt = /换(?:个|一种|成其他|另一个)(?:方案|办法|思路|方法|做法|实现)|改用其他|改用另一|重做|放弃(?:此前|之前|原)|前一.*(?:无效|失败)|try another/i;
+const revoked = /已(?:撤销|撤掉|撤回|放弃|回滚|弃用)|[，,](?:故|因此|所以)?(?:撤销|撤掉|撤回|弃用|放弃|回滚)|未采纳|未采用|不再使用|放弃了|已恢复原实现|\b(?:reverted|rolled back)\b/i;
+const acceptance=/^(?:那|好[的啊]?[,， ]*)?(?:这个|方案)?就(?:这么定了|按这个|这样定了|用这个)(?:吧|了)?[。！! ]*$/;
+
+// Local fallback only recognizes explicit, bounded decision statements.
+// Never promote adjacent messages or an earlier benchmark to a causal claim.
+function localChange(t) {
+  if (t.index?.sensitive || unsafe.test(t.answer) || unsafe.test(t.question)) return '';
+  for (const line of parts(t.answer)) {
+    if (line.length>150 || /可能|比如|例如|建议|应该|计划|如果|假设|假如|并未|没有撤|[?？]/.test(line)) continue;
+    const decision=line.split(/[，,]\s*(?=(?:已)?(?:改用|改为|采用|换成|切换))/)[0];
+    if (/^(?:因(?:为)?|由于).{3,60}[，,](?:已|最终)?(?:撤掉|撤回|撤销|弃用|放弃|未采纳|回滚).{2,30}/.test(decision) ||
+        /^.{2,25}(?:因|导致|会导致).{3,55}[，,](?:故|因此|所以)?(?:已|最终)?(?:撤掉|撤回|撤销|弃用|放弃|未采纳|回滚)/.test(decision))
+      return decision.replace(/[。.]?$/,'。');
+    const dropped=decision.match(/^已(?:撤掉|撤回|撤销|弃用|放弃|回滚)([^，,。]{2,24})[。]?$/);
+    const feedback=t.question.match(/^(?:发现|实际使用时发现|实测)([^，,。？?]{3,30})[，,](?:还是)?(?:撤掉|撤回|撤销|回滚|放弃)(?:吧|了)?[，,。]/);
+    if (dropped && feedback && /不到|不能|无法|失效|延迟|丢失|报错|失败|超时|卡顿/.test(feedback[1]))
+      return '因'+feedback[1]+'，已撤掉'+dropped[1]+'。';
+  }
+  return '';
+}
+const pause = /先不(?:做|用|改|实施|执行|处理|采用)|暂(?:不|缓)|搁置|先等等|先别做|先放一放|暂时不/;
+const explicitMethod = /^(?:修复方案|实际采用的?方案|已采用方案|最终方案|实际改动|修复方式|修复方法|实现方式|采用方法|最终选择|解决方案|方案|方法)[：:]\s*/;
+const followEvidence = /^(?:再测|继续验证|复测|测试|结果|验证|回归|现在呢|还会|再检查)/;
+const trimLabel = s => s.replace(/^(?:结论|结果|验证结果|验证|剩余事项|未决|待办)[：:]\s*/,'');
+const joinFacts = (a,b) => a && b && a !== b ? a + (/[。.!?！？]$/.test(a) ? ' ' : '。') + b : a || b || '';
+
+const estimate = /^(?:假设|假如|如果|预计|例如|示例|按每|以每|粗略估算)|(?:估算如下|假设每|预估如下)/;
+const quantity = /\d[\d,.]*\s*(?:[kmgt]i?b|字节|毫秒|秒|分钟|小时|ms\b|元|%)/i;
+const total = /合计|总计|总量|总占用|总大小|总耗时|总成本|共计/;
+const storage = /占用|体积|大小|空间|磁盘|存储|容量/;
+const history = /聊天记录|对话记录|原始对话|原始问答|原文|历史消息|会话记录/;
+
+// A measured total and an independent yes/no answer can address different
+// halves of the same question. Never sum rows or infer a negative from silence.
+function directFacts(t) {
+  if (t.pending || t.aborted || !t.answer ||
+      !/多大|多少|占用|有多|大小|是否|会不会|[?？]/.test(t.question) ||
+      /帮我(?:优化|删除|清理|实现)|修复|开发|怎么减少/.test(t.question)) return;
+  if (/优先级|优先顺序/.test(t.question) && /[＞>].+[＞>]/.test(t.question)) {
+    const principle=parts(t.answer).find(line=>line.length<=120 && /高优先级|低优先级|优先保障|优先保证/.test(line));
+    if (principle && /建议|可以考虑/.test(t.answer))
+      return {question:headline([t]),kind:'咨询',state:'仅建议',action:'',outcome:principle};
+  }
+  let measured = '', answer = '', estimated = false;
+  const lines = evidence(t.answer.replace(/\x60\x60\x60[\s\S]*?\x60\x60\x60/g,''))
+    .split('\n').map(line=>line.replace(/[*\x60]/g,'').trim());
+  for (const line of lines) {
+    if (estimate.test(line)) { estimated = true; continue; }
+    if (line.startsWith('|')) {
+      const cells = line.split('|').map(c=>c.trim()).filter(Boolean);
+      if (/实测|实际/.test(line)) estimated = false;
+      if (/估算|预计|预估|假设/.test(line)) estimated = true;
+      if (estimated || measured || cells.length!==2 || !total.test(cells[0]) || !quantity.test(cells[1])) continue;
+      if (storage.test(t.question) && !/\d\s*(?:[kmgt]i?b|字节)/i.test(cells[1])) continue;
+      if (cells[0].length<=24 && cells[1].length<=40)
+        measured = cells[0]+(storage.test(t.question) && !/占用|大小/.test(cells[0])?'占用':'')+' '+cells[1]+'。';
+    } else if (line && !/^(?:如果|可能|假设|预计|建议)/.test(line)) {
+      for (const sentence of line.split(/(?<=[。！？])/)) {
+        if (history.test(t.question) && history.test(sentence) &&
+            /(?:并?没[有]?|不会|无需|不再|未|不|只|仅|已经|确实|会)[^。]{0,12}(?:保存|复制|存储|备份|写入|存放|读取|存一份)/.test(sentence) &&
+            !/可能|推测|尚不|不确定|[?？]/.test(sentence) && !answer) answer = sentence;
+        if (!measured && storage.test(t.question) && /实测|实际占用|共占|合计占用/.test(sentence) &&
+            quantity.test(sentence) && !/预计|估算|假设/.test(sentence)) measured = sentence;
+      }
+    }
+  }
+  if (measured || (answer && storage.test(t.question)))
+    return {question:headline([t]),kind:'咨询',state:'已答复',action:'',outcome:clip(measured+answer,165)};
+}
+
+function summarize(group) {
+  const direct = group.length===1 && directFacts(group[0]);
+  if (direct) return direct;
+  const last = group.at(-1);
+  const request = group[0].question;
+  let action = '', cause = '', outcome = '', remaining = '', proposal = '', attempt = '', evolution = '';
+  let rationale='';
+  let verified = false, deferred = false, hasWork = false;
+  for (const t of group) {
+    if (t.pending || t.aborted) continue;
+    if (action && outcome && acceptance.test(t.question) && !unresolved(t.answer) &&
+        /^(?:保留|继续使用|已确认|好的|就按|按此)/.test(t.answer) && !/改用|改为|换成|替换|\d/.test(t.answer)) continue;
+    const decision=/(?:撤掉|撤回|撤销|弃用|放弃|未采纳|回滚)/.test(t.answer) ? localChange(t) : '';
+    if (decision) evolution=decision;
+    const rows = parts(t.answer).flatMap(clauses);
+    const paused = pause.test(t.question);
+    const replacing = replaceAttempt.test(t.question);
+    if (replacing || paused) {
+      action = attempt = outcome = remaining = '';
+      verified = hasWork = false;
+      if (replacing) proposal = '';
+    }
+    let best = 0, method = '', pass = '', issue = '', fact = '', report = '', first = '', failedAttempt = false;
+    const adopted = proposal && /已(?:经)?按(?:照)?(?:上面|上述|之前|该|这个|你说的|推荐的|原)(?:的)?(?:建议|方案)(?:完成|实现|处理|修改|执行|实施|调整|修复)/.test(t.answer);
+    if (adopted && !paused) {
+      method = proposal.replace(/^(?:建议|推荐|可以尝试|可以先|可先)\s*/, '');
+      best = 1;
+    }
+    const hasPass = rows.some(passed);
+    for (const text of rows) {
+      if (estimate.test(text) && /估算|假设每|预估如下|粗略/.test(text)) continue;
+      if (/^我(?:们)?希望/.test(text)) continue;
+      if (suggestion.test(text)) { proposal = text; continue; }
+      if (revoked.test(text)) {
+        method = action = pass = outcome = fact = report = first = '';
+        best = 0;
+        verified = false;
+        issue = text;
+        continue;
+      }
+      const reason = confirmedCause(text);
+      if (reason) { cause = reason; continue; }
+      if (failed.test(text) || openIssue.test(text)) {
+        issue = trimLabel(text);
+        // A failed platform alongside a passing one limits the scope of a
+        // fix. The order in which platforms were listed shouldn't matter.
+        if (failed.test(text) && !pass && (!hasPass || !/(?:端|环境|平台|系统|版本|浏览器|Windows|macOS|iOS|Android|Linux)/i.test(text))) {
+          failedAttempt = true;
+          attempt = method || action;
+          method = action = pass = '';
+          best = 0;
+        }
+        continue;
+      }
+      if (passed(text)) {
+        pass = trimLabel(text);
+        if (failedAttempt) { failedAttempt = false; issue = ''; }
+        continue;
+      }
+      const step = text.replace(explicitMethod,'');
+      const score = methodScore(step, explicitMethod.test(text));
+      if (score) {
+        if (revoked.test(issue) && /^(?:最终|已)?(?:采用|改用|改为|换成|切换|回退到)/.test(step)) issue='';
+        if (failedAttempt && score >= 4) {
+          failedAttempt = false;
+          issue = '';
+        }
+        if (score > best || (score === best && /最终|改用|转而/.test(text))) {
+          method = step;
+          best = score;
+        }
+        continue;
+      }
+      if (reporting(text) && !conjecture(text) && !/无法|不能/.test(text)) report = text;
+      else if (finding.test(text) || measurements.test(text)) fact = trimLabel(text);
+      else if (!first && !/[?？]$/.test(text)) first = trimLabel(text);
+    }
+    if (method && !paused) {
+      const choice=choiceParts(method);
+      action=choice?.method || method;
+      const requested=choiceParts(t.question)?.reason;
+      rationale=choice?.reason || (requested && supportedReason(action,requested,t.answer,t.question) ? requested : '');
+      attempt = '';
+      verified = false;
+      outcome = remaining = '';
+    }
+    if (method || report) hasWork = true;
+    deferred = paused || Boolean(issue && /未实施|未执行|暂缓|暂不|未采纳|未采用/.test(issue));
+    if (deferred) action = '';
+    if (pass && !paused) {
+      verified = true;
+      remaining = '';
+      outcome = fact && measurements.test(fact) && !unresolved(fact)
+        ? joinFacts(pass,fact) : pass;
+      if (!method && !action && attempt && followEvidence.test(t.question)) {
+        // A passing retest alone does not establish which fix was adopted.
+        attempt = '';
+      }
+    } else if (issue && (failedAttempt || deferred || revoked.test(issue))) {
+      verified = false;
+      outcome = '';
+    } else if (!verified) {
+      const next = fact || (report && !action ? report : '') || (!issue ? first : '');
+      if (next) {
+        const complementary = outcome && outcome.length + next.length <= 140 &&
+          (measurements.test(outcome) || /无法|不能/.test(next));
+        outcome = complementary ? joinFacts(outcome,next) : next;
+      }
+    }
+    if (issue) {
+      issue = issue.replace(/^但(?:是)?/,'');
+      if (outcome && !deferred) remaining = issue;
+      else { outcome = issue; remaining = ''; }
+    }
+  }
+  if (deferred && proposal) outcome = joinFacts(proposal,outcome);
+  if (group.length===1 && imageOnly(last) && !last.pending && !last.aborted &&
+      !action && !outcome && !remaining && !proposal && !verified && !hasWork)
+    remaining='图片中的具体问题仍待确认。';
+  const onlySuggested = proposal && !action && !hasWork && !deferred && !verified && !unresolved(outcome);
+  const state = last.aborted ? '已中断' : last.pending ? '进行中'
+    : remaining || deferred || unresolved(outcome) ? '待跟进' : verified ? '已验证'
+    : action || hasWork ? '已处理' : onlySuggested ? '仅建议' : last.answer ? '已答复' : '待跟进';
+  if (state === '仅建议') outcome = proposal;
+  return {
+    question:headline(group),kind:classify(request,action),state,
+    action:clip(action,150),outcome:clip(outcome,165),
+    ...(action && rationale && state!=='仅建议' && {rationale}),
+    ...(evolution && state!=='仅建议' && {evolution:clip(evolution,150)}),
+    ...(cause && {cause:clip(cause,120)}),
+    ...(remaining && {remaining:clip(remaining,140)}),
+    ...(attempt && !action && !verified && {attempt:clip(attempt,120)})
+  };
+}
+
+// Normalize only the view, including pre-0.6 records. Never rewrite the user's
+// saved summary or splice an old method into an explicitly abandoned approach.
+function modelView(note, group, previous) {
+  const {question,kind,cause} = note;
+  let {state,remaining = '',outcome = ''} = note;
+  const original = note.action || '';
+  const allSteps = parts(original).flatMap(clauses);
+  const revokedAt = allSteps.findLastIndex(s=>revoked.test(s));
+  const steps = allSteps.slice(revokedAt+1);
+  let action = steps.filter(s => methodScore(s,true)).join(' ');
+  const canceled = (revokedAt >= 0 && !action) || [outcome,remaining].some(s => revoked.test(s)) ||
+    pause.test(group.at(-1).question) || state === '仅建议' || kind === '咨询';
+  const negative = failed.test(outcome) && !parts(outcome).flatMap(clauses).some(passed);
+  const continuation = previous && !replaceAttempt.test(group.at(-1).question) &&
+    (passed(outcome) || followEvidence.test(group.at(-1).question) ||
+      (!original && reporting(outcome) && !unresolved(outcome)));
+  if (canceled || negative) action = '';
+  else if (!action) {
+    if (original && !suggestion.test(original)) action = summarize(group).action;
+    if (!action && continuation) action = previous.action || '';
+  }
+  // Older summaries frequently store verification inside the action. Keep
+  // that evidence when replacing generic progress with a concrete method.
+  const evidence = steps.filter(passed).join(' ');
+  if (evidence && !canceled && !negative && !passed(outcome)) {
+    if (!remaining && unresolved(outcome)) {
+      remaining = outcome;
+      outcome = evidence;
+    } else if (!outcome || reporting(outcome)) outcome = evidence;
+  }
+  if (!outcome && !action && original) outcome = original;
+  if (!action && original && reporting(original) && !canceled && !negative &&
+      unresolved(outcome) && !remaining && original !== outcome) {
+    remaining = outcome;
+    outcome = original;
+  }
+  if (!remaining && state !== '仅建议') {
+    const fragments = parts(outcome).flatMap(clauses);
+    const good = fragments.filter(passed);
+    const open = fragments.filter(unresolved);
+    if (good.length && open.length) {
+      remaining = open.join(' ');
+      outcome = fragments.filter(s => !unresolved(s)).join(' ');
+    }
+  }
+  if (state !== '仅建议' && state !== '已中断' && (remaining || unresolved(outcome))) state = '待跟进';
+  if (state === '已验证' && reporting(outcome) && !passed(outcome) && !measurements.test(outcome)) state = '已处理';
+  const choice=choiceParts(action);
+  if (choice) action=choice.method;
+  const reasonText=choice?.reason || note.rationale;
+  const rationale=reasonText && action && (note.checkedReason && !choice ||
+    group.some(t=>supportedReason(action,reasonText,t.answer,t.question))) ? reasonText : '';
+  const reason = cause || (continuation && !canceled && previous.action === action && previous.cause);
+  return {
+    question,kind:kind || classify(group[0].question,action),state,action,outcome,
+    ...(note.topic && {topic:note.topic}),
+    ...(rationale && {rationale}),
+    ...(note.evolution && {evolution:note.evolution}),
+    ...(reason && {cause:reason}),...(remaining && {remaining}),
+    ...(negative && !canceled && original && methodScore(original,true) && {attempt:original})
+  };
+}
+
+export function indexNotes(turns, saved = [], automatic = [], filled = []) {
+  const notes = new Map(saved.filter(n => Number.isInteger(n.start) && Number.isInteger(n.end) &&
+    n.start >= 1 && n.end >= n.start && n.end <= turns.length &&
+    (n.rounds===undefined || (Array.isArray(n.rounds) && n.rounds[0]===n.start && n.rounds.at(-1)===n.end &&
+      n.rounds.every((n,i,a)=>Number.isInteger(n) && (!i || n>a[i-1])))) &&
+    (n.signature?.startsWith('v2-') ? n.signature==='v2-'+revisionOf(selectedTurns(turns,n)) :
+      n.signature===rangeSignature(selectedTurns(turns,n)))).map(n => [n.start, focusNote(n,selectedTurns(turns,n))]));
+  const covered = new Set();
+  for (const note of notes.values()) for (const n of members(note)) covered.add(n);
+  const byTurn = new Map(automatic.map(note => [note.turnId,note]));
+  const supplements = new Map(filled.map(note => [note.round,note]));
+  const priorNotes=new Map();
+  const completed = turns.map((t,i) => {
+    if (t.pending || t.aborted !== false || !t.answer.trim()) return null;
+    const note = t.turnId && byTurn.get(t.turnId);
+    const supplement = supplements.get(i+1);
+    const valid = note && note.request === requestSignature(t) ? note :
+      supplement?.signature && supplement.signature === turnSignature(t) ? supplement : null;
+    if (covered.has(i+1)) {
+      if (valid) priorNotes.set(i+1,valid);
+      return null;
+    }
+    if (valid) covered.add(i+1);
+    return valid ? focusNote(valid,[t]) : null;
+  });
+  return {notes,completed,covered,priorNotes};
+}
+
+export function organize(turns, saved = [], automatic = [], filled = []) {
+  return entriesFor(turns,indexNotes(turns,saved,automatic,filled));
+}
+
+// The card is a projection. Never mutate an earlier automatic or curated
+// record when applying a follow-up. A later rollback restores it verbatim.
+const replacement=/换(?:个|一种|成)|切换(?:成|为|到)|改(?:为|用|成)|替换|弃用|撤回|放弃|不再使用|重做|回滚|instead of|replac(?:e|ed)/i;
+const addition=/追加|补充|补上|补齐|同时|另加|额外|保留|跳过|排除|兜底|兼容|例外|边界|空值|空请求|允许|仅对|过滤|豁免|白名单|再加|also|skip /i;
+const reviewFinding=/(?:评审|审查|review|回归|测试|复测|ci).{0,34}(?:发现|指出|暴露|报错|失败|未通过|仍有)|(?:存在|仍有|还有|发现).{0,16}(?:缺陷|故障|问题|误拦截|报错|bug)|等待评审|待评审|待修复|需要修复|changes requested/i;
+const normalize=s=>s.toLowerCase().replace(/[已了\s\p{P}]/gu,'');
+function addStep(core,extra) {
+  const a=normalize(core),b=normalize(extra);
+  if (!b || a.includes(b)) return core;
+  if (!a || b.includes(a)) return extra;
+  // Keep the core and most recent exceptions within a bounded display size.
+  const steps=parts(core);
+  const missing=steps.filter(s=>!b.includes(normalize(s)));
+  const joined=joinFacts(steps.length ? missing.join(' ') : core,extra);
+  if (joined.length<=180) return joined;
+  return clip(joinFacts(clip(steps[0]||core,90),extra),180);
+}
+
+function evolve(prior,next,t,note,pr) {
+  const review=reviewFinding.test(next.outcome) && !passed(next.outcome);
+  if (review && next.state!=='仅建议' && next.state!=='已中断' && !/已(?:解决|修复|处理|消除)|未发现|没有发现/.test(next.outcome))
+    next.state='待跟进';
+  if (!prior) return next;
+  // Replacing a remedy does not disprove the original diagnosis.
+  if (next.evolution && next.action && prior.cause && !next.cause &&
+      !/误判|推翻|判断有误|原因有误|并非|另有原因|重新定位/.test(t.answer)) next.cause=prior.cause;
+  if (!next.evolution && prior.evolution) next.evolution=prior.evolution;
+  if (acceptance.test(t.question) && prior.action && prior.outcome && !next.remaining &&
+      !unresolved(next.outcome) && !/改用|改为|换成|替换|撤回|放弃|回滚/.test(next.action+' '+next.outcome) &&
+      !measurements.test(next.outcome) && !passed(next.outcome) && next.state!=='仅建议')
+    return {...prior,question:next.question};
+  const changed=next.action && next.action!==prior.action;
+  const replaced=replaceAttempt.test(t.question) || (changed && replacement.test(next.action+' '+t.question));
+  const canceled=revoked.test([note?.action,next.outcome,next.remaining].join(' ')) || pause.test(t.question);
+  const failedNow=failed.test(next.outcome) && !passed(next.outcome);
+  // A review can reopen a verified issue without revoking its implementation.
+  // Failed techniques themselves remain historical, not current solutions.
+  if (prior.action && !replaced && !canceled && !failedNow && next.state!=='仅建议') {
+    if (!next.action && (pr || review || next.kind==='咨询' || next.state==='已验证' || reporting(next.outcome)))
+      next.action=prior.action;
+    else if (changed && (addition.test(next.action+' '+t.question) || /评审|review|审查/i.test(t.question) ||
+        (pr && /增加|新增|添加|add(?:ed)? /i.test(next.action))))
+      next.action=addStep(prior.action,next.action);
+    if (next.action && !next.cause && prior.cause &&
+        (next.action===prior.action || normalize(next.action).includes(normalize(prior.action)))) next.cause=prior.cause;
+    if (next.action && !next.rationale && prior.rationale &&
+        (next.action===prior.action || normalize(next.action).includes(normalize(prior.action)))) next.rationale=prior.rationale;
+    if (next.action && ['咨询','其他'].includes(next.kind)) next.kind=prior.kind;
+  }
+  if (failedNow && !canceled && !replaced && !next.action && !next.attempt && prior.action)
+    next.attempt=prior.action;
+  if (canceled && !next.action) delete next.cause;
+  if (!next.action || canceled) delete next.rationale;
+  return next;
+}
+
+// Missing turns can contribute progress without displacing a model title.
+// At equal priority, keep the first goal until a proposal is implemented.
+function keepTitle(prior,next,base,hadModel,hasModel) {
+  if (!prior) return false;
+  if (base) return true;
+  if (hadModel!==hasModel) return hadModel;
+  return subject(prior.question) && prior.question!=='待确认的讨论主题' &&
+    !(prior.state==='仅建议' && next.action);
+}
+
+function groupView(turns,{completed,priorNotes},{numbers,base,pr,relatedStart,submitted}) {
+  const start=numbers[0],end=numbers.at(-1);
+  let view,automatic=false,j=0;
+  const history={};
+  if (base) {
+    const subset=selectedTurns(turns,base);
+    view=modelView(base,subset);
+    if (titleIssue(view.question,subset)) view.question=headline(subset);
+    j=members(base).length;
+    if (numbers.length>1) {
+      for (const n of numbers.slice(0,j)) {
+        const old=priorNotes.get(n);
+        if (old) history[n]=clip(old.evolution || old.action || old.outcome || old.remaining || '',64);
+      }
+      if (j<numbers.length && !history[base.end]) history[base.end]=clip(view.outcome || view.action || view.question,64);
+    }
+  }
+  while (j<numbers.length) {
+    const round=numbers[j],t=turns[round-1],note=completed[round-1];
+    let next;
+    if (note) {
+      next=modelView(note,[t],view);
+      if (numbers.length>=2) {
+        const change=note.evolution ? joinFacts(note.evolution,note.action) : (next.attempt && note.outcome
+          ? clip(next.attempt,30)+' '+note.outcome
+          : note.action && note.action!==view?.action && next.action
+            ? note.action : note.outcome || note.remaining || note.action);
+        if (change) history[round]=next.rationale && !note.action?.includes(next.rationale)
+          ? clip(joinFacts(change,'选择理由为'+next.rationale),300) : clip(change,64);
+      }
+      j++;
+    } else {
+      // Keep the local proposal/adoption and multi-sentence evidence rules.
+      // PR review steps also need the prior solution when no model ran.
+      const from=j++;
+      while (!pr && !submitted && j<numbers.length && !completed[numbers[j]-1]) j++;
+      const block=numbers.slice(from,j);
+      next=summarize(block.map(n=>turns[n-1]));
+      if (numbers.length>1) for (const n of block) {
+        const row=turns[n-1];
+        if (!/为了|为避免|为保证|为确保|为防止|以便|因为|撤掉|撤回|撤销|弃用|放弃|未采纳|回滚/.test(row.answer)) continue;
+        const single=block.length===1 ? next : summarize([row]);
+        if (single.rationale || single.evolution)
+          history[n]=clip(joinFacts(joinFacts(single.evolution,single.action),single.rationale && '选择理由为'+single.rationale),300);
+      }
+    }
+    next=evolve(view,next,t,note,pr || submitted);
+    if (!note && !base && view && adoption(t.question) && !t.pending) {
+      const anchor=completed[round-2]?.topic || view.topic;
+      // The next refinement may supply a better implementation title. Never
+      // manufacture a new object from an approval, or discard the old goal.
+      next.question=anchor && [view.question,completed[round-2]?.question].some(q=>q?.includes(anchor))
+        && /实现|实施|落地|执行/.test(t.question)
+        ? anchor+(/设计/.test(t.question) ? '设计与实现' : '实施') : view.question;
+      if (anchor) next.topic=anchor;
+    } else if (keepTitle(view,next,base,automatic,!!note)) {
+      next.question=view.question;
+      if (view.topic && !next.topic) next.topic=view.topic;
+    }
+    if (note) automatic=true;
+    view=next;
+  }
+  // A proposal may acquire a new title when adopted. Check that title
+  // against the original request before letting it replace the first goal.
+  if (numbers.length>1 && !base && automatic && view.question!==completed[start-1]?.question)
+    view=focusNote(view,numbers.map(n=>turns[n-1]));
+  return {start,end,time:turns[end-1].time,...view,
+    ...(numbers.length!==end-start+1 && {rounds:numbers}),
+    ...(pr && {pr:'PR #'+pr.number}),...(relatedStart && {relatedStart}),
+    ...(base && {curated:true}),...(automatic && {automatic:true}),
+    ...(Object.keys(history).length && {history})};
+}
+
+export function entriesFor(turns,index,grouping) {
+  return groupIssues(turns,index,grouping).map(issue=>{
+    const entry=groupView(turns,index,issue);
+    if (!entry.curated && entry.start>1 && !turns[entry.start-1].pending &&
+        !turns[entry.start-1].index?.sensitive && !turns[entry.start-2].index?.sensitive) {
+      const name=contextualTopic(turns[entry.start-1].question,index.completed[entry.start-2]);
+      if (name && (!entry.topic || entry.topic===index.completed[entry.start-1]?.topic)) entry.topic=name;
+    }
+    if (entry.automatic && !entry.curated && index.directory?.bindings) {
+      const topic=topicHint(entry.question,index.directory.bindings[bindingKey(entry,turns)]);
+      if (topic) entry.topic=topic;
+    }
+    return entry;
+  });
+}

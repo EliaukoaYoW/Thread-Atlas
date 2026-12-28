@@ -1,0 +1,67 @@
+# 隐私、权限与模型用量 · Privacy, permissions and usage
+
+[使用说明](README.md) · [安装教程](docs/INSTALL.md) · [English](#english)
+
+**先做选择。** 全新安装默认开启后台摘要。若会话涉及客户资料、内部代码或其他不适合交给模型的内容，首次安装就用 `sh Install.command --local-only`。已安装用户可在齿轮中关闭「使用后台模型」并保存，或运行 `node background.mjs disable`。这会阻止新的自动模型任务，已有摘要保留，已发出的请求无法撤回。此开关不控制 Codex 主对话本身。
+
+## 哪些数据会离开本机
+
+| 操作 | 数据与去向 | 模型用量 |
+| --- | --- | --- |
+| 查看时间线、搜索、筛选、复制、手动刷新、空闲检查 | 在本机读取当前会话、索引和摘要。刷新可能为之后的调度发现新任务。 | 操作本身不调用模型 |
+| 自动整理问答，默认开启 | 面板可见且对话空闲时，通过本机 Codex 把每批 1–3 轮问答摘录、轮号和必要的前一轮简短上下文交给 OpenAI 模型。分批处理可逐步覆盖更早的内容。 | 使用已登录 ChatGPT 账号额度 |
+| 「用模型整理本会话的历史主题」，按会话单独开启，默认关闭 | 开启后，摘要任务可附带先前主题和标题示例。另有目录整理任务，每批最多 48 个问题的标题、编号、已有主题，加上历史主题目录和代表标题。目录任务不附原始回答。 | 可能增加输入和调用次数 |
+| 主动在主对话要求重新提炼或补齐 | 通过主对话发送请求，可能提供所选轮次的问答资料。 | 即使后台关闭，主动请求也会使用对话额度 |
+
+插件没有自建的上传服务或使用统计。后台使用本机 [Codex App Server](https://learn.chatgpt.com/docs/app-server) 和现有 ChatGPT 登录，无需另填 API Key。当前后台任务请求的模型为 `gpt-6.1-sol`，取决于账号可用性。插件不直接读取账号密钥。自动任务使用独立的临时会话，检查登录方式、默认服务提供方、只读环境和工具隔离，确认后才提交摘录。若条件不满足，保留本地归纳。模型服务的数据处理仍取决于使用的账号和组织设置。
+
+自动问答任务会跳过识别出的敏感信息，过滤常见代码块、图片数据、链接、部分本机路径和邮箱。**过滤可能遗漏内部名称、行内代码、个人信息或密钥。** 插件不把原图作为后台请求的附件。对图片的文字描述及引用内容仍可能出现在摘录中。本地模式同样会在本机处理会话。
+
+## 额度怎么估
+
+默认使用「均衡、适中、常规」。本地检查没有待办时不发模型请求。最近两轮普通问答可延后约 10 分钟，明确的决定、修正等可能提前处理。关闭或隐藏面板后不再持续派发任务。安装器不注册开机常驻服务。
+
+| 摘要质量 | 每轮问题 / 回答的目标摘录长度 | 推理强度 |
+| --- | ---: | --- |
+| 轻量 | 320 / 960 | 低 |
+| 均衡 | 480 / 1,600 | 低 |
+| 深入 | 800 / 2,600 | 中 |
+
+长度单位为 UTF-16 代码单元。以均衡模式三轮为例，问答正文预算约为 6,240 个单位。实际 Token 还取决于语言、提示、上下文、结构化输出和推理。重试及主题任务也可能计入用量。插件记录批次，不能据此承诺固定额度或费用。问题归并程度调整哪些相关讨论显示在一起，不直接限定用量。
+
+| 调度频率 | 空闲等待 / 常规最短间隔 | 滚动 1 小时达到阈值后 | 滚动 24 小时达到阈值后 |
+| --- | --- | --- | --- |
+| 低频 | 60 秒 / 5 分钟 | 4 批，间隔 15 分钟 | 12 批，间隔 30 分钟 |
+| 常规 | 15 秒 / 90 秒 | 8 批，间隔 8 分钟 | 36 批，间隔 15 分钟 |
+| 高频 | 8 秒 / 75 秒 | 16 批，间隔 5 分钟 | 72 批，间隔 10 分钟 |
+
+这些是同一插件数据目录下多个面板共用的**降速阈值**。达到后仍可能继续整理，滚动窗口过期时可恢复。连续失败会延长等待。若需要完全避免后台用量，请关闭后台模型。
+
+## 本机权限与保留期限
+
+- **安装和运行。** 以当前用户权限注册本地市场、安装插件、使用本机 Node.js 和 Codex 子进程。时间线通过标准输入输出通信，无需开放本地 HTTP 端口。安装包不附带旧的自动摘要钩子。
+- **本地会话。** 通过宿主提供的会话标识找到 `$CODEX_HOME/sessions` 下对应的记录，读取问题、回答、时间和状态，按需回读原文。插件不另存整份聊天记录。摘要、标题和索引仍可能含有可识别的原始内容。
+- **辅助功能，可选。** macOS 自动定位会通过辅助功能读取当前客户端窗口的界面文字、匹配目标并尝试滚动。可拒绝授权，手动用 ⌘F 查找。插件不会代为开启系统权限。点击复制会把摘要或定位词放进系统剪贴板，可能受设备剪贴板同步设置影响。
+- **本机文件。** 默认 `CODEX_HOME` 为 `~/.codex`。安装器副本位于 `timeline-install/<市场名>`，插件缓存由 Codex 管理。数据保存在宿主分配的 `PLUGIN_DATA`，缺省回退到 `$CODEX_HOME/thread-timeline`。摘要、轮次关联和指纹、主题、偏好及开关以本机文件保存，插件未额外加密，没有定期删除承诺。调度账本在写入时滚动清理，通常保留最近 24 小时的批次时间、指纹和重试状态，最多 256 条。长期不写入时旧文件可继续存在。
+
+### 如何删除
+
+1. 关闭后台模型并关闭所有时间线面板。**卸载前**在终端执行以下命令，只打印本插件数据目录。若没有返回路径，请先核对插件是否已启用及当前用户配置。
+2. 在插件设置中卸载。确认路径属于本插件后，按需备份并在文件管理器中删除对应的专用数据目录和安装器副本。请保留其他插件、`sessions` 和整个 Codex 配置目录。
+3. 卸载不会撤回已发送的模型请求或清除主聊天。在 Codex 中单独管理原始会话。
+
+```sh
+codex mcp list --json | node -e 'const servers=JSON.parse(require("node:fs").readFileSync(0,"utf8")); console.log(servers.find(s=>s.name==="timeline")?.transport?.env?.PLUGIN_DATA || "")'
+```
+
+## English
+
+**Background summaries are on for new installations.** For local processing from the start, run `sh Install.command --local-only`. To stop new automatic requests later, turn off **使用后台模型** in the gear menu and save, or run `node background.mjs disable`. Existing summaries remain. The switch cannot retract submitted requests or control the main Codex conversation.
+
+- **Local access.** The plugin reads messages, timestamps and status from the active local Codex session. It stores summaries, turn references, fingerprints, topic assignments, preferences and scheduling data. It does not keep a second full transcript. Titles and summaries can still contain private text. Browsing, search, refresh and idle checks do not themselves call a model. A visible panel can schedule work after a refresh.
+- **Model processing.** While the panel is visible and the conversation is idle, a separate temporary Codex session can send excerpts from 1–3 turns, turn numbers and brief preceding context to OpenAI using your ChatGPT login. The worker requests `gpt-6.1-sol` subject to account availability and checks provider and isolation settings before sending excerpts. No separate API key is needed. No plugin-operated analytics or upload service is used. Your account and organization settings govern the provider's processing.
+- **Optional topics.** Model grouping of historical topics is off by default, per chat. Enabling it allows earlier topic and title examples in the summary context, and separate requests with up to 48 issue titles, IDs and topics plus a catalogue with example titles. These may use additional allowance. Manual requests in the main chat can use allowance even when automatic processing is off.
+- **Sensitive data.** Automatic extraction omits raw images, tries to skip recognized secrets and filters fenced code, links, some paths and emails. Descriptions of images and private text may remain. Use local mode for sensitive conversations.
+- **Usage.** The tables above give question and answer excerpt budgets in UTF-16 units and rolling batch thresholds. Balanced mode targets 480 and 1,600 units per turn. Normal scheduling waits 15 seconds of idle time and ordinarily spaces starts by at least 90 seconds. At 8 starts per hour or 36 per day the interval increases to 8 or 15 minutes respectively. These slowdowns are shared across panels and do not cap usage. Token counts also depend on context, prompts, output, reasoning and retries.
+- **Permissions.** Installation registers a local marketplace and runs Node.js and Codex as the current user over stdio. It adds no login service or legacy summary hook. Optional macOS Accessibility access lets automatic navigation inspect the app window and scroll to a match. Manual search works without this permission. Copy actions write to the system clipboard.
+- **Retention and removal.** Data files in `PLUGIN_DATA` have no extra plugin encryption or automatic expiration. The fallback is `$CODEX_HOME/thread-timeline`. The scheduling ledger is pruned on write to a rolling day, up to 256 rows. Disable summaries and close panels. Before uninstalling, run the command above to identify the dedicated data folder. After uninstalling, back up or delete only that verified folder and the managed copy in `$CODEX_HOME/timeline-install/<market>`. Leave the original Codex session files intact. Local deletion does not recall model requests.

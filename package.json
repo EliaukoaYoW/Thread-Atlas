@@ -1,0 +1,11 @@
+{
+  "name": "thread-atlas",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20.3" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "test:installer": "node test/installer.mjs",
+    "release": "python3 scripts/package_release.py"
+  }
+}
