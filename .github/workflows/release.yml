@@ -1,34 +1,56 @@
 name: Publish Thread Atlas
 
 on:
+  workflow_dispatch:
   push:
-    tags:
-      - 'v*.*.*'
+    tags: ['v*']
+    branches: [main]
+    # Also check for an unpublished tag when repairing the release pipeline.
+    # GitHub applies path filters to branch pushes only.
+    paths: ['.github/workflows/release.yml', '.github/release-notes.md']
 
 permissions:
   contents: write
+concurrency: thread-atlas-release
 
 jobs:
   release:
-    if: github.event.created && !github.event.deleted
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - name: Validate version and run tests
+      - name: Find the unpublished version and check out its exact tag
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          version=$(node -p "require('./plugins/timeline/plugin.json').version")
-          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "Tag must match plugin version v$version"
+          tag="v$(node -p "require('./plugins/timeline/plugin.json').version")"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "$tag" ]]; then
+            echo "Tag must match plugin version $tag"
             exit 1
           fi
-          npm test
-      - name: Build and check the installable archive
+          if ! git show-ref --verify --quiet "refs/tags/$tag"; then
+            echo "No release tag for $tag yet."
+            exit 0
+          fi
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "$tag already has a release."
+            exit 0
+          fi
+          git merge-base --is-ancestor "refs/tags/$tag" HEAD
+          git checkout --detach "refs/tags/$tag"
+          test "$tag" = "v$(node -p "require('./plugins/timeline/plugin.json').version")"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Test, package and verify
+        if: steps.version.outputs.tag
         run: |
           set -euo pipefail
+          npm test
           npm run release
           cd dist
           sha256sum --check thread-atlas.zip.sha256
@@ -40,12 +62,14 @@ jobs:
           sh -n Install.command
           node --check install.mjs
       - name: Publish the ZIP and its SHA-256 checksum
+        if: steps.version.outputs.tag
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
-          gh release create "$GITHUB_REF_NAME" \
+          gh release create "$TAG" \
             --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Thread Atlas $GITHUB_REF_NAME" \
+            --title "Thread Atlas $TAG" \
             --notes-file .github/release-notes.md \
             dist/thread-atlas.zip dist/thread-atlas.zip.sha256
