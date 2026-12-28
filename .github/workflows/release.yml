@@ -10,27 +10,15 @@ on:
     paths: ['.github/workflows/release.yml', '.github/release-notes.md']
 
 permissions:
-  contents: write
-concurrency: thread-atlas-release
+  contents: read
 
 jobs:
   linux:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      revision: ${{ steps.version.outputs.revision }}
     timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-      - name: Verify first-use enrollment, restart and disconnect with an isolated Linux profile
-        run: |
-          node --test test/managed-navigation.test.mjs test/navigator.test.mjs
-          node navigator/tests/linux.mjs
-  release:
-    needs: linux
-    runs-on: macos-15
-    timeout-minutes: 10
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -60,8 +48,37 @@ jobs:
           git checkout --detach "refs/tags/$tag"
           test "$tag" = "v$(node -p "require('./plugins/timeline/plugin.json').version")"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Verify first-use enrollment, restart and disconnect with an isolated Linux profile
+        run: |
+          node --test test/managed-navigation.test.mjs test/navigator.test.mjs
+          node navigator/tests/linux.mjs
+  release:
+    needs: linux
+    if: needs.linux.outputs.tag
+    permissions:
+      contents: write
+    concurrency: thread-atlas-release-${{ needs.linux.outputs.tag }}
+    # A repair build can use the Intel queue. Both images build both targets.
+    runs-on: ${{ github.ref_type == 'tag' && 'macos-15' || 'macos-26-intel' }}
+    timeout-minutes: 10
+    env:
+      TAG: ${{ needs.linux.outputs.tag }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ needs.linux.outputs.revision }}
+          persist-credentials: false
+      - name: Check whether another run already published the release
+        id: pending
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "build=yes" >> "$GITHUB_OUTPUT"
+          fi
       - name: Test, package and verify
-        if: steps.version.outputs.tag
+        if: steps.pending.outputs.build
         run: |
           set -euo pipefail
           npm test
@@ -83,12 +100,14 @@ jobs:
           node --check install.mjs
           node --input-type=module -e "import {packagedHelper} from './plugins/timeline/desktop-assistant.mjs'; for(const arch of ['arm64','x64']) await packagedHelper('./plugins/timeline',arch)"
       - name: Publish the ZIP and its SHA-256 checksum
-        if: steps.version.outputs.tag
+        if: steps.pending.outputs.build
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            exit 0
+          fi
           gh release create "$TAG" \
             --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Thread Atlas $TAG" \
