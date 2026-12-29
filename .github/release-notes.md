@@ -1,10 +1,10 @@
-## What's new in v0.32.0
+## What's new in v0.32.1
 
-- **See what still needs attention.** Follow-up status now requires a concrete blocker. Routine instructions and optional checks appear in the expanded details.
-- **Find related work faster.** The overview groups similar topics, keeps local and remote navigation separate, and puts less frequent discussions under a single expandable heading.
-- **Understand decisions.** Summaries can retain reasons and abandoned approaches when supported by the conversation. Long threads split at changes of goal or phase, with earlier results available in turn history.
-- **Read cleaner summaries.** Technical names and sentence boundaries are preserved. Routine build and test details take less space.
-- Existing summaries are regrouped locally. Updating does not require a full model rerun. Model-based grouping of historical titles remains opt-in per chat. Background summaries can now use short code excerpts and selected log lines as evidence.
+- **Jump past pasted Markdown.** Local macOS and remote Linux sessions now recognize messages with escaped backticks, bold text, and line breaks. A matching prefix guides scrolling. The destination still requires a full message match.
+- **See progress and cancel a jump.** A compact bar at the bottom shows when the timeline is moving or waiting for older messages. It stays clear of the timeline rail and respects reduced motion.
+- **Keep short overviews open.** Only primary topics count toward the default collapse threshold. Topics grouped under Other discussions no longer close the overview, and your saved preference still takes priority.
+- **Read the sidebar more easily.** Turn ranges now have a centered arrow, the return button has a lighter background, and spacing replaces repeated dot separators.
+- For a remote Linux session, update the plugin on the server as well as on your Mac.
 - Use `thread-atlas.zip` for installation. The smaller `thread-atlas-linux-update.zip` is for the Linux in-panel updater only.
 
 For installer-managed versions from v0.29.0 onward, open timeline settings in a chat on the target host, choose **检查更新**, and confirm the upgrade. For older versions, run the installer on that host.
@@ -28,13 +28,13 @@ For manual installation on macOS, download **thread-atlas.zip** under Assets. Ch
 
 New installations use your ChatGPT allowance to summarize selected conversation excerpts. For local summaries only, use `sh Install.command --local-only`.
 
-## v0.32.0 更新内容
+## v0.32.1 更新内容
 
-- **减少误报的待跟进**。保留确实阻碍目标完成的问题，刷新提示和可选检查等说明移至展开详情。
-- **精简会话概览**。归并同义主题，区分本机与远程定位，零散话题收进「其他讨论」。
-- **保留决策依据**。从有证据的对话中提炼选择理由和方案演进。长对话按目标和阶段变化拆分，逐轮记录保留此前的结果。
-- **改进摘要阅读体验**。保留技术专有名词，补齐句间标点，减少例行构建和测试信息占用的篇幅。
-- 已有摘要会在本机重新归并，升级无需用模型重跑整个会话。历史标题的模型归类仍需按会话单独开启。后台摘要现在可使用短代码片段和筛选后的日志行作为证据。
+- **修复粘贴 Markdown 后无法定位的问题。** Mac 本地和 Linux 远程会话都能识别带转义反引号、粗体和换行的提问。消息前缀只用于判断滚动方向，跳转到目标提问时仍会核对完整内容。
+- **定位时可查看进度并随时取消。** 底部浮条会提示当前到达的轮次，或说明正在等待加载更早的消息。浮条避开时间线竖线，并遵循系统的减少动态效果设置。
+- **主要话题较少时，概览默认展开。** 收进「其他讨论」的话题不再计入默认折叠阈值。已保存的展开或折叠偏好继续生效。
+- **优化窄侧栏阅读体验。** 多轮箭头垂直居中，「返回概览」按钮改用浅色底，时间和轮次等信息改用间距分隔。
+- 使用 Linux 远程会话时，请在 Mac 和远程服务器上分别更新插件。
 - 手动安装使用 `thread-atlas.zip`。较小的 `thread-atlas-linux-update.zip` 仅供 Linux 面板内更新使用。
 
 通过安装包安装的 v0.29.0 及以上版本，可在对应环境的时间线设置中点 **检查更新** 并确认升级。更早版本请在运行插件的设备上使用安装包升级。

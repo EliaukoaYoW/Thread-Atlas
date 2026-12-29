@@ -161,7 +161,7 @@ function uniqueText(main,phrase,read,children,deadline=Date.now()+2600,stamp) {
 // Shared with the other end of the Node/JXA pipe. Direction only, never
 // sufficient evidence to report a hit or select the final message.
 function prefixId(text) {
-  const s=text.replace(/[\s*_#\x60~，。！？,.!?]/g,'').slice(0,12);
+  const s=text.replace(/[\s\\*_#\x60~，。！？,.!?]/g,'').slice(0,12);
   if (s.length<5) return 0;
   let h=0;
   for (let i=0;i<s.length;i++) h=Math.imul(31,h)+s.charCodeAt(i)|0;
@@ -241,7 +241,7 @@ function userPrefix(node,read,children) {
     if (role==='AXStaticText') {
       const value=read(n,'AXValue');
       if (typeof value==='string') prefix+=value.slice(0,64);
-      if (prefix.replace(/[\s*_#\x60~，。！？,.!?]/g,'').length>=12) break;
+      if (prefix.replace(/[\s\\*_#\x60~，。！？,.!?]/g,'').length>=12) break;
     } else if (role!=='AXWebArea' && !skip.includes(role)) {
       stack.push(...children(n).slice().reverse());
     }

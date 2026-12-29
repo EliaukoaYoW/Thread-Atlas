@@ -204,6 +204,24 @@ async function navigationFixture() {
   return {jump,presses,moves,rail,region,main,buttons,env,bubble,turns};
 }
 
+test('a viewport with only escaped turns 122 and 123 can page to 111 without relying on an answer',async()=>{
+  const f=await navigationFixture();
+  f.main.children=[f.region];
+  while (f.turns.length<123) f.turns.push({question:'第'+(f.turns.length+1)+'轮独立的问题',answer:'答复'});
+  const [first,last]=['请优化','请在'].map((start,i)=>{
+    f.turns[121+i].question=start+' \\\x60plugins/timeline/panel.html\\\x60 修改侧栏样式\\\n1\\. \\*\\*bold\\*\\* 标题';
+    const row=f.bubble(122+i);
+    row.children[0].AXValue=start+' \x60plugins/timeline/panel.html\x60 修改侧栏样式\n1. **bold** 标题';
+    return row;
+  });
+  const target=f.bubble(111);
+  f.region.children=[first,last];
+  f.env.scroll=n=>{f.moves.push(n);if (n===first) f.region.children=[target];return 0;};
+  assert.equal((await f.jump(111,true)).status,'revealed');
+  assert.deepEqual(f.moves,[first,target.children[0]]);
+  assert.deepEqual(f.presses,[]);
+});
+
 test('inline code can be rendered across nodes without accepting a later quote',async()=>{
   const f=await navigationFixture();
   const parts=['调整插件的安装标识为 ','timeline@thread-atlas','。'];
@@ -308,8 +326,9 @@ async function followFixture(round,request) {
   const html=await readFile('plugins/timeline/panel.html','utf8');
   const source=html.slice(html.indexOf('async function followRound('),html.indexOf('async function jumpToRound('));
   let now=0,calls=0;
+  const messages=[];
   const follow=runInNewContext(source+'\nfollowRound',{
-    jumpRequest:null,announce:{},Date:{now:()=>now},setTimeout:(fn,ms)=>{now+=ms;fn();},
+    jumpRequest:null,setJumpStatus:message=>messages.push(message),Date:{now:()=>now},setTimeout:(fn,ms)=>{now+=ms;fn();},
     tool:async (name,args)=>{
       assert.equal(name,'timeline_locate');
       assert.equal(args.round,round);
@@ -318,8 +337,15 @@ async function followFixture(round,request) {
     }
   });
   const result=await follow({round},()=>true);
-  return {result,calls,now};
+  return {result,calls,now,messages};
 }
+
+test('jump hints distinguish travel from waiting for history and do not estimate percentages',async()=>{
+  const {messages}=await followFixture(20,n=>[
+    {status:'page-limit',near:90},{status:'history-loading',near:60},{status:'revealed'}
+  ][n-1]);
+  assert.deepEqual(messages,['正在前往第 20 轮（已到第 90 轮附近）','等待更早消息（已到第 60 轮附近）']);
+});
 
 test('a moving viewport can take over 42 steps, but a timeout or oscillation still stops',async()=>{
   const moving=await followFixture(1,n=>n===77?{status:'revealed'}:{status:'page-limit',near:78-n});

@@ -98,6 +98,37 @@ test('batch topic aliases converge without projecting a remote hint onto local n
 
 const html=await readFile(new URL('../plugins/timeline/panel.html',import.meta.url),'utf8');
 const panelFunction=(name,next)=>runInNewContext(html.slice(html.indexOf('function '+name+'('),html.indexOf('function '+next+'('))+';'+name);
+test('floating progress keeps the full announcement, fits on resize and cancels the route once',()=>{
+  const source=html.slice(html.indexOf('const announce='),html.indexOf('function remoteJump('));
+  const progress={hidden:true},message={clientWidth:200,scrollWidth:240},status={},cancel={};
+  const nodes={'#jumpProgress':progress,'#jumpMessage':message,'#actionStatus':status,'#cancelJump':cancel};
+  let aborted=0,prevented=false;
+  const job={trigger:{removeAttribute(name){assert.equal(name,'aria-busy');}},abortRoute(){aborted++;}};
+  const {setJumpStatus,renderJumpMessage}=runInNewContext(source+'\n({setJumpStatus,renderJumpMessage})',{
+    $:selector=>nodes[selector],activeJump:job,clearTimeout,main:{classList:{remove(){}}}
+  });
+  const full='正在前往第 123456 轮（已到第 987654 轮附近）',short='第 987654 轮附近 → 第 123456 轮';
+  setJumpStatus(full,short);
+  assert.equal(status.textContent,full);
+  assert.equal(progress.hidden,true);
+  progress.hidden=false;
+  renderJumpMessage();
+  assert.equal(message.textContent,short);
+  assert.equal(status.textContent,full);
+  message.clientWidth=300;
+  renderJumpMessage();
+  assert.equal(message.textContent,full);
+  cancel.onpointerdown({preventDefault(){prevented=true;}});
+  assert.ok(prevented);
+  assert.equal(aborted,0);
+  cancel.onclick();
+  cancel.onclick();
+  assert.equal(aborted,1);
+  assert.ok(progress.hidden);
+  assert.equal(status.textContent,'');
+  assert.equal(message.textContent,'');
+});
+
 test('the overview limits the main list and retains every isolated issue in other discussions',()=>{
   const layout=panelFunction('topicLayout','drawTopics');
   const groups=Array.from({length:35},(_,i)=>({name:'主题'+i,notes:Array(i<25?1:2)}));
@@ -108,6 +139,23 @@ test('the overview limits the main list and retains every isolated issue in othe
   assert.equal(new Set([...primary,...other]).size,35);
   assert.ok(layout(groups.slice(0,20)).primary.length>0);
   assert.equal(layout(groups.slice(0,1)).other.length,0);
+});
+
+test('overview defaults use only primary topics and respect saved choices',()=>{
+  const topicLayout=panelFunction('topicLayout','drawTopics');
+  const draw=html.slice(html.indexOf('function drawBrief('),html.indexOf('function indexBrief('));
+  function collapsed(count,choice=null) {
+    const topics=Array.from({length:count+5},(_,i)=>({notes:Array(i<count?2:1).fill({})}));
+    const briefBody={};
+    runInNewContext(draw+';drawBrief()', {topics,topicLayout,collapseChoice:choice,briefBody,
+      brief:{},briefToggle:{setAttribute(){}},pendingNote:()=>false,$:()=>({}),drawTopics(){}});
+    return briefBody.hidden;
+  }
+  assert.equal(collapsed(4),false);
+  assert.equal(collapsed(8),false);
+  assert.equal(collapsed(9),true);
+  assert.equal(collapsed(4,true),true);
+  assert.equal(collapsed(9,false),false);
 });
 
 test('a reason can refer to the previous action but not a different method, guess, inverted fact or benchmark',()=>{

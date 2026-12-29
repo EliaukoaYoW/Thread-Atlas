@@ -25,7 +25,7 @@
   [hidden]{display:none!important}
   #entries :is(.summary,.roundLink,button,summary),footer summary{scroll-margin-block:calc(var(--head,100px) + 6px) 16px}
   body{margin:0;background:var(--paper);color:var(--ink);font:var(--size)/1.55 var(--font-sans,-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif);overflow-wrap:anywhere}
-  main{max-width:680px;margin:auto;padding:0 var(--inset) 20px}
+  main{--panel-width:680px;max-width:var(--panel-width);margin:auto;padding:0 var(--inset) 20px}
   header{position:sticky;top:0;z-index:1;padding:12px 0 12px;background:var(--paper)}
   header.scrolled{box-shadow:0 1px var(--line),0 6px 14px -8px light-dark(#00000018,#00000066)}
   .row,h1,#find,.meta,.heading,nav,.line,.state{display:flex;align-items:center;gap:7px}
@@ -34,6 +34,7 @@
   #overview{display:grid;min-width:0}
   #count{font-variant-numeric:tabular-nums;text-align:right;text-wrap:balance}
   #count span{white-space:nowrap}
+  #count span:not(:last-child){margin-inline-end:5px}
   nav{gap:2px;margin-right:-5px}
   h1{margin:0;font-size:calc(var(--size) + 2px);font-weight:var(--font-weight-semibold,600);white-space:nowrap}
   button{background:none;border:0;padding:0;font:inherit;color:inherit;cursor:pointer}
@@ -55,7 +56,31 @@
   #refresh.done .reload,#refresh:not(.done) .check{display:none}
   #refreshError:not(:empty){margin:8px 3px 0;color:var(--warn);font-size:var(--small)}
   #refreshStatus,#actionStatus{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-  #actionStatus.searchHint{position:fixed;inset:auto 0 16px;margin:auto;width:fit-content;max-width:calc(100% - 28px);height:auto;clip-path:none;pointer-events:none;padding:8px 13px;border-radius:12px;color:var(--paper);background:var(--ink);font-size:var(--small);text-align:center;text-wrap:balance}
+  #jumpProgress,#actionStatus.searchHint{
+    position:fixed;bottom:14px;margin:auto;max-width:min(360px,calc(100% - 28px));z-index:2;
+    pointer-events:none;overflow:hidden;border-radius:10px;
+    backdrop-filter:blur(12px) saturate(150%);
+    border:1px solid color-mix(in srgb,var(--focus) 24%,transparent);
+    box-shadow:0 4px 16px light-dark(#17365c14,#0004),0 1px 3px light-dark(#17365c0a,#0002);
+    color:var(--ink);font-size:var(--small);font-variant-numeric:tabular-nums
+  }
+  #actionStatus.searchHint{
+    left:14px;right:14px;width:fit-content;height:auto;clip-path:none;padding:9px 13px;text-align:center;text-wrap:balance;
+    background:color-mix(in srgb,var(--focus) 9%,color-mix(in srgb,var(--paper) 90%,transparent))
+  }
+  #actionStatus.searchHint span{display:inline-block;max-width:100%}
+  #jumpProgress{
+    --edge:calc(var(--inset) + max(0px,(100% - var(--panel-width)) / 2));
+    left:calc(var(--edge) + 13px);right:var(--edge);
+    display:flex;align-items:center;gap:8px;padding:6px 6px 6px 12px;
+    background:color-mix(in srgb,var(--focus) 8%,color-mix(in srgb,var(--paper) 96%,transparent))
+  }
+  #jumpProgress::before{content:"";flex:none;box-sizing:border-box;width:14px;height:14px;border:1.5px solid var(--focus);border-right-color:transparent;border-radius:50%}
+  #jumpProgress::after{content:"";position:absolute;inset:auto 0 0;height:2px;background:color-mix(in srgb,var(--focus) 40%,transparent)}
+  #jumpMessage{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #cancelJump{pointer-events:auto;flex:none;color:var(--focus);font-weight:500;border-radius:6px;padding:5px 8px}
+  #cancelJump:is(:hover,:focus-visible){background:color-mix(in srgb,var(--focus) 10%,transparent)}
+  @media(max-width:360px){#jumpProgress{gap:6px;padding-inline:10px 4px}#cancelJump{padding-inline:6px}}
   @keyframes spin{to{transform:rotate(1turn)}}
   #jump.top svg{transform:rotate(180deg)}
   #overview:has(#progress:not([hidden])) #count{display:none}
@@ -99,13 +124,14 @@
   #moreTopics,#toBrief{display:flex;align-items:center;gap:4px;color:var(--focus);font-size:var(--small);padding:6px 0 2px}
   #moreTopics svg{transform:rotate(90deg)}
   #moreTopics[aria-expanded=true] svg{transform:rotate(-90deg)}
-  #toBrief{margin:0 auto 10px;color:var(--sub);padding:4px 8px}
+  #toBrief{margin:4px auto 12px;padding:6px 14px;gap:5px;border-radius:999px;background:var(--wash);color:var(--sub);font-weight:500}
+  #toBrief:is(:hover,:focus-visible){background:color-mix(in srgb,var(--focus) 10%,transparent);color:var(--focus)}
   #toBrief svg{transform:rotate(180deg)}
   #clearTopic{display:flex;max-width:100%;min-height:25px;align-items:center;gap:6px;padding:3px 7px;border-radius:7px;color:var(--focus);background:color-mix(in srgb,var(--focus) 9%,transparent)}
   #clearTopic span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
   #clearTopic svg{flex:none}
   #topicBar:not([hidden])+#matches{margin-top:1px}
-  @media(hover:hover){.briefRow:hover{background:var(--hover)}.briefRow:hover .topicName,#briefToggle:hover,#toBrief:hover{color:var(--focus)}}
+  @media(hover:hover){.briefRow:hover{background:var(--hover)}.briefRow:hover .topicName,#briefToggle:hover{color:var(--focus)}}
   @media(max-width:310px){.briefFact{grid-template-columns:3em minmax(0,1fr)}.briefRound{display:none}#sessionBrief{padding:0 9px}}
   #entries{padding-top:3px}
   .node{position:relative;padding:0 0 13px 21px;--dot:var(--sub)}
@@ -124,7 +150,7 @@
   .more,main:not(.compact) .single .arrow{display:none}
   main:not(.compact) .single .more{display:block;color:var(--sub)}
   .summary{scroll-margin-top:calc(var(--head,100px) + 30px)!important}
-  .meta{padding-top:8px;line-height:19px;flex-wrap:wrap;row-gap:0;column-gap:6px;font-variant-numeric:tabular-nums}
+  .meta{padding-top:8px;line-height:19px;flex-wrap:wrap;gap:0 8px;font-variant-numeric:tabular-nums}
   .meta span{white-space:nowrap}
   .state{gap:2px;margin-left:auto}
   .state:is(.warn,.active,.ok){font-weight:500;line-height:17px;border-radius:10px;padding:1px 6px;background:color-mix(in srgb,currentColor 9%,transparent)}
@@ -157,6 +183,8 @@
   .relatedIssue{display:block;color:var(--focus);padding:4px 0;text-align:left}
   .relatedIssue:hover{text-decoration:underline}
   .rounds{display:inline-flex;align-items:center;gap:3px;border-radius:4px;white-space:nowrap}
+  .rounds .out{display:inline-flex;align-items:center}
+  .rounds[aria-expanded=true] .out svg{transform:rotate(180deg)}
   .rounds:hover,.rounds:focus-visible,.roundLink:hover,.roundLink.target,.roundLink:focus-visible{color:var(--focus)}
   .roundList{display:flex;gap:6px;flex-wrap:wrap}
   .roundLink{display:inline-flex;align-items:center;gap:6px;color:var(--ink);font-weight:500;padding:4px 7px;background:var(--paper);border:1px solid var(--line);border-radius:6px}
@@ -194,8 +222,7 @@
   .summaryActions :is(.copyNote,summary,.locate)::before{content:"";position:absolute;inset:0 -4px;border-radius:inherit}
   .summaryActions :is(.copyNote,summary,.locate):is(:hover,:focus-visible)::before{background:var(--hover)}
   .summaryActions details[open]{flex-basis:100%}
-  .localLabel{white-space:nowrap;font-size:calc(var(--small) - 1px)}
-  .localLabel::before{content:"· ";padding-inline:1px}
+  .localLabel{white-space:nowrap;font-size:calc(var(--small) - 1px);margin-inline-start:3px}
   .summaryActions details{margin:0;min-width:0}
   .summaryActions .copyNote{margin-left:auto;color:var(--sub)}
   .closeManual{padding-block:5px;color:var(--focus)}
@@ -206,7 +233,6 @@
   .summary .copy{cursor:text}
   .roundLink[aria-busy=true],.rounds[aria-busy=true]{color:var(--focus)}
   main.locating [aria-busy=true]{cursor:progress}
-  #actionStatus.jumpHint{position:fixed;inset:auto 0 16px;margin:auto;width:fit-content;max-width:calc(100% - 28px);height:auto;clip-path:none;pointer-events:none;padding:8px 13px;border-radius:12px;color:var(--paper);background:var(--ink);font-size:var(--small);text-align:center;text-wrap:balance}
   .sent .out,[aria-busy=true] .out{font-size:0;width:13px;display:inline-flex;align-items:center;justify-content:center}
   .sent .out::after{content:"✓";font-size:14px;color:var(--accent)}
   [aria-busy=true] .out::after{content:"";width:9px;height:9px;border:1.5px solid var(--focus);border-right-color:transparent;border-radius:50%}
@@ -248,6 +274,12 @@
   @media(prefers-reduced-motion:no-preference){
     @keyframes menuIn{from{opacity:0;translate:0 -3px}}
     @keyframes progressIn{from{opacity:0;translate:0 5px}}
+    @keyframes jumpScan{from{transform:translateX(-100%)}to{transform:translateX(200%)}}
+    #jumpProgress::before{animation:spin .9s linear infinite}
+    #jumpProgress::after{width:50%;background:linear-gradient(90deg,transparent,var(--focus),transparent);animation:jumpScan 1.6s ease-in-out infinite}
+    #toBrief{transition:background-color .16s ease,color .16s ease}
+    #toBrief svg{transition:transform .16s ease}
+    #toBrief:hover svg{transform:translateY(-1.5px) rotate(180deg)}
     #states:not([hidden]){animation:menuIn .12s ease-out}
     #progress:not([hidden]){animation:progressIn .12s ease-out}
     .single .more{transition:opacity .12s ease}
@@ -255,7 +287,7 @@
     .icon,.summary,.card{transition:background-color .12s ease}
     .jumpActions button{transition:background-color .12s ease,color .12s ease,box-shadow .12s ease}
     #refresh[aria-busy=true] .reload,.retryJump:disabled svg{animation:spin .85s linear infinite}
-    .arrow,#briefToggle svg,#moreTopics svg{transition:transform .14s ease}
+    .arrow,#briefToggle svg,#moreTopics svg,.rounds[aria-expanded] .out svg{transition:transform .14s ease}
     @keyframes settingsIn{from{opacity:0;transform:scale(.98)}to{opacity:1;transform:scale(1)}}
     #reviewDialog[open]{animation:settingsIn .12s ease-out}
     :is(#modelEnabled,#titleAccess){transition:background-color .16s ease}
@@ -268,7 +300,7 @@
   }
   @media(max-width:370px){
     .node{padding-left:18px}
-    .meta{font-size:clamp(11px,var(--small),12px);gap:0 4px}
+    .meta{font-size:clamp(11px,var(--small),12px);gap:0 6px}
     .line{gap:7px}
     .row{gap:0 4px}
     #find{margin-top:7px}
@@ -473,7 +505,6 @@ SOFTWARE.
     </div>
     <div id="refreshError" role="status"></div>
     <span id="refreshStatus" role="status"></span>
-    <span id="actionStatus" role="status"></span>
   </header>
   <div id="modelNotice" role="status" hidden>
     <span>已开启后台摘要，空闲时会使用账号额度提炼问答。</span>
@@ -517,6 +548,11 @@ SOFTWARE.
       <dt>快捷键</dt><dd><span>↑ ↓ 切换，</span><span>回车展开，</span><span>Esc 收起或清空搜索。</span></dd>
     </dl>
   </details></footer>
+  <span id="actionStatus" role="status"></span>
+  <div id="jumpProgress" hidden>
+    <span id="jumpMessage" aria-hidden="true"></span>
+    <button type="button" id="cancelJump" aria-label="取消定位">取消</button>
+  </div>
   <dialog id="reviewDialog" aria-labelledby="settingsTitle" aria-describedby="settingsScope">
     <form id="reviewForm">
       <div class="heading">
@@ -866,7 +902,7 @@ let offer=null;
 function versionLabel(info) {
   $('#versionLabel').textContent='对话时间线 v'+(info?.current || currentVersion());
   const platform=({darwin:'macOS',linux:'Linux',win32:'Windows'})[info?.platform] || '当前环境';
-  $('#versionSource').textContent=platform+(info?.development?' · 开发版':'');
+  $('#versionSource').textContent=platform+(info?.development?'（开发版）':'');
 }
 function updateNotice(text='',state='') {
   versionStatus.className=state;
@@ -1121,9 +1157,11 @@ const findHint='点主对话，按 '+shortcut+' 再按 '+pasteKey+' 查找。';
 const locateHelp=$('#locateHelp'), jumpSteps=Array.from(locateHelp.children);
 const copySteps=['点轮次复制定位词。','切到主对话，','按 '+shortcut+' 再按 '+pasteKey+' 查找。'].map(text=>el('span','',text));
 let visibilityEpoch=0;
-function roundIcon() {
-  const icon=el('span','out','↗');
-  if (searchOnly()) icon.innerHTML='<svg width="13" height="13" aria-hidden="true"><use href="#i-copy"/></svg>';
+function roundIcon(single=true) {
+  const icon=el('span','out');
+  if (!single) icon.innerHTML='<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2.2v7.4M3.3 6.9 6 9.6l2.7-2.7"/></svg>';
+  else if (searchOnly()) icon.innerHTML='<svg width="13" height="13" aria-hidden="true"><use href="#i-copy"/></svg>';
+  else icon.textContent='↗';
   return icon;
 }
 const roundAction=label=>searchOnly() ? '复制'+label+'的定位词' : '在主对话定位'+label;
@@ -1146,6 +1184,23 @@ function onVisibility() {
 // not open a second copy of the index or push the next question down.
 let activeJump=null,lastResult=null,confirmed=null,confirmTimer;
 const announce=$('#actionStatus');
+const jumpProgress=$('#jumpProgress'),jumpMessage=$('#jumpMessage'),cancelJump=$('#cancelJump');
+function renderJumpMessage() {
+  if (!activeJump || jumpProgress.hidden) return;
+  const {message,compact}=activeJump;
+  jumpMessage.textContent=message;
+  if (compact && jumpMessage.scrollWidth>jumpMessage.clientWidth) jumpMessage.textContent=compact;
+}
+function setJumpStatus(message,compact) {
+  if (activeJump.message===message) return;
+  activeJump.message=message;
+  activeJump.compact=compact;
+  announce.textContent=message;
+  renderJumpMessage();
+}
+// Keep the remote receipt focused until the click actually cancels its route.
+cancelJump.onpointerdown=e=>e.preventDefault();
+cancelJump.onclick=stopJump;
 function clearConfirmation() {
   clearTimeout(confirmTimer);
   confirmed?.classList.remove('sent');
@@ -1169,7 +1224,8 @@ function stopJump() {
   retrying?.replaceChildren();
   trigger.removeAttribute('aria-busy');
   main.classList.remove('locating');
-  announce.classList.remove('jumpHint');
+  jumpProgress.hidden=true;
+  jumpMessage.textContent='';
   announce.textContent='';
 }
 // Scoped to a single click. The authenticated, text-free request crosses
@@ -1270,9 +1326,9 @@ async function followRound(link,current,paired=false) {
       stalled=0;
     } else stalled++;
     if (stalled>=(loading ? 9 : 5) || Date.now()>=until) break;
-    announce.textContent=loading
-      ? '已到第 '+near+' 轮附近，正在等待更早的消息…'
-      : '已到第 '+near+' 轮附近，正在前往第 '+link.round+' 轮…';
+    const location='（已到第 '+near+' 轮附近）';
+    if (loading) setJumpStatus('等待更早消息'+location,'等待加载（第 '+near+' 轮附近）');
+    else setJumpStatus('正在前往第 '+link.round+' 轮'+location,'第 '+near+' 轮附近 → 第 '+link.round+' 轮');
     const delay=loading ? Math.min(1000,180*2**stalled) : 45;
     await new Promise(resolve=>setTimeout(resolve,delay));
   }
@@ -1297,13 +1353,17 @@ async function jumpToRound(link,trigger,getBox,retrying,event) {
   activeJump=job;
   const current=()=>activeJump===job && !document.hidden && !suspended && !signal.aborted &&
     trigger.isConnected && row.isConnected && !trigger.closest('[hidden]');
-  job.hint=setTimeout(()=>{if (current()) announce.classList.add('jumpHint');},450);
+  job.hint=setTimeout(()=>{
+    if (!current()) return;
+    jumpProgress.hidden=false;
+    renderJumpMessage();
+  },450);
   main.classList.add('locating');
   trigger.setAttribute('aria-busy','true');
   const copying=searchOnly();
   const paired=remoteNavigator();
   const epoch=visibilityEpoch;
-  announce.textContent=copying ? '正在获取定位词' : '正在定位第 '+link.round+' 轮';
+  setJumpStatus(copying ? '正在获取定位词' : '正在定位第 '+link.round+' 轮');
   let response;
   try {
     response=await followRound(link,current,paired);
@@ -1337,8 +1397,8 @@ async function jumpToRound(link,trigger,getBox,retrying,event) {
     confirmed=trigger;
     const copied=status==='copied';
     announce.classList.toggle('searchHint',copied);
-    announce.textContent=copied ? '已复制第 '+link.round+' 轮定位词。'+findHint :
-      (paired?'已定位到第 ':'已请求主对话显示第 ')+link.round+' 轮。';
+    if (copied) announce.replaceChildren('已复制第 '+link.round+' 轮定位词。',el('span','',findHint));
+    else announce.textContent=(paired?'已定位到第 ':'已请求主对话显示第 ')+link.round+' 轮。';
     confirmTimer=setTimeout(clearConfirmation,copied?4200:1700);
     return;
   }
@@ -1496,7 +1556,7 @@ function fields({kind,state,cause,action,rationale,attempt,evolution,outcome,rem
 }
 function formatNote(note,markdown=false) {
   const {state,question}=note;
-  const range=roundLabel(note)+' · '+state+(note.pr?' · '+note.pr:'');
+  const range=roundLabel(note)+'，'+state+(note.pr?'（'+note.pr+'）':'');
   if (!markdown) return [question,range,...fields(note).map(row=>row.join('  '))].join('\n');
   const escape=value=>value.replace(/\s+/g,' ').replace(/[\\\x60*_[\]~|]/g,'\\$&')
     .replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
@@ -1563,7 +1623,7 @@ function updateExport(rows,active) {
   $('footer .closeManual')?.remove();
   const copy=el('button');
   copy.id='copyList';
-  copy.append(el('span','',active?'复制筛选结果':'复制时间线'),el('span','copyFormat',' · Markdown'));
+  copy.append(el('span','',active?'复制筛选结果':'复制时间线'),el('span','copyFormat','（Markdown）'));
   copy.title='复制'+(active?'当前筛选的 ':'全部 ')+rows.length+' 个问题及摘要';
   enableCopy(copy,$('footer'),'时间线',()=>
     (active?'# 对话时间线（筛选结果）':'# 对话时间线')+'\n\n'+rows.map(n=>formatNote(n,true)).join('\n\n'));
@@ -1591,13 +1651,13 @@ function expand(node,note,reveal) {
   const result = el('div','jumpResult');
   result.setAttribute('role','status');
   if (note.relatedStart) {
-    const related=el('button','relatedIssue','查看关联问题 · 第 '+note.relatedStart+' 轮');
+    const related=el('button','relatedIssue','查看关联问题（第 '+note.relatedStart+' 轮）');
     related.onclick=()=>locate(note.relatedStart);
     box.append(related);
   }
   if (!single) {
     box.append(locateButton);
-    if (note.history) box.append(el('span','historyLabel',note.evolution ? '方案演进 · 逐轮记录' : '逐轮记录'));
+    if (note.history) box.append(el('span','historyLabel',note.evolution ? '方案演进与逐轮记录' : '逐轮记录'));
     box.append(list);
   }
   box.append(result);
@@ -1606,7 +1666,7 @@ function expand(node,note,reveal) {
     const item = el('button','roundLink');
     item.dataset.round = link.round;
     item.setAttribute('aria-label',roundAction(label));
-    item.title = stamp(link.time)+' · '+(searchOnly()?'复制定位词':'在主对话定位');
+    item.title = stamp(link.time)+'，'+(searchOnly()?'复制定位词':'在主对话定位');
     item.append(el('span','roundNumber',label),
       el('span','clock',stamp(link.time).split(' ').at(-1)),
       roundIcon());
@@ -1642,8 +1702,8 @@ function entry(note) {
   const label=roundLabel(note);
   const rounds = el('button','rounds',note.rounds && label.length>12?'共 '+note.rounds.length+' 轮':label);
   const single = start===end;
-  rounds.append(single ? roundIcon() : el('span','out','⌄'));
-  rounds.title = single ? roundAction('第 '+start+' 轮') : '选择要定位的轮次'+(note.rounds?' · '+label:'');
+  rounds.append(roundIcon(single));
+  rounds.title = single ? roundAction('第 '+start+' 轮') : '选择要定位的轮次'+(note.rounds?'（'+label+'）':'');
   rounds.setAttribute('aria-label',rounds.title);
   rounds.disabled = note.state==='进行中';
   rounds.classList.toggle('direct',single);
@@ -1654,7 +1714,7 @@ function entry(note) {
       return node.querySelector('.source');
     },null,e);
   };
-  meta.append(el('span','',stamp(note.time)),'·',rounds);
+  meta.append(el('span','',stamp(note.time)),rounds);
   if (note.pr && !note.question.includes(note.pr)) meta.append(el('span','pr match',note.pr));
   const tone = state === '已验证' ? 'ok' : state === '进行中' ? 'active' :
     ['已中断','待跟进'].includes(state) ? 'warn' : state === '已答复' ? 'routine' : '';
@@ -1782,7 +1842,7 @@ function topicSummary(group) {
   const lead=sentence(focus.remaining || view.outcome || view.action || focus.attempt || view.brief);
   const second=other && sentence(presentation(other).outcome);
   if (!second || !lead || second===lead) return lead || second;
-  return [lead,second].join(/[。！？!?]$/.test(lead) ? ' ' : ' · ');
+  return lead+(/[。！？…，；：]$/.test(lead) ? '' : /[.!?,;:]$/.test(lead) ? ' ' : '。')+second;
 }
 function openSource(note) {
   const item=rowsByStart.get(note.start);
@@ -1825,9 +1885,8 @@ function topicLayout(groups) {
   if (!primary.length) primary.push(...groups.slice(0,3));
   return {primary,other:groups.filter(g=>!primary.includes(g))};
 }
-function drawTopics() {
+function drawTopics({primary,other}=topicLayout(topics)) {
   briefRows.replaceChildren();
-  const {primary,other}=topicLayout(topics);
   moreTopics.hidden=!other.length;
   moreTopics.setAttribute('aria-expanded',String(allTopics));
   moreTopics.firstChild.textContent=allTopics?'收起其他讨论':'其他讨论（'+other.length+'）';
@@ -1843,7 +1902,7 @@ function drawTopics() {
     const brief=topicSummary(group);
     button.append(el('span','topicName',group.name),amount,el('span','topicText',brief));
     button.setAttribute('aria-label','筛选主题「'+group.name+'」，'+group.notes.length+' 个问题'+(status?'，'+status:''));
-    button.title=(status ? status+' · ' : '')+brief;
+    button.title=(status && brief ? status+'，' : status)+brief;
     button.onclick=()=>{
       topic=group.name;
       searchChanged();
@@ -1854,13 +1913,13 @@ function drawTopics() {
 }
 function drawBrief() {
   brief.hidden=!topics.length;
-  const collapsed=collapseChoice ?? topics.length>8;
+  const {primary,other}=topicLayout(topics);
+  const collapsed=collapseChoice ?? primary.length>8;
   briefToggle.setAttribute('aria-expanded',String(!collapsed));
   briefBody.hidden=collapsed;
   const open=topics.reduce((sum,g)=>sum+g.notes.filter(pendingNote).length,0);
-  const {primary,other}=topicLayout(topics);
-  $('#briefCount').textContent=primary.length+(other.length?' 个主要话题':' 个主题')+(open?' · '+open+' 项待跟进':'');
-  drawTopics();
+  $('#briefCount').textContent=primary.length+(other.length?' 个主要话题':' 个主题')+(open?'，'+open+' 项待跟进':'');
+  drawTopics({primary,other});
 }
 function indexBrief(data,byStart) {
   const prior=topics.find(g=>g.name===topic);
@@ -2151,7 +2210,7 @@ function render() {
   const active=Boolean(q || filterBy || subject);
   const cursor=q===lastQuery && filterBy===lastState && topic===lastTopic ? Number(selectedRow?.dataset.start) : NaN;
   topicBar.hidden=!subject;
-  clearTopic.firstChild.textContent='主题 · '+topic;
+  clearTopic.firstChild.textContent='主题：'+topic;
   clearTopic.setAttribute('aria-label','取消主题筛选「'+topic+'」');
   main.classList.toggle('filtering',active);
   targetRound = round;
@@ -2184,8 +2243,8 @@ function render() {
   removeState.setAttribute('aria-label','清除'+filterBy+'筛选');
   const count = $('#count');
   count.replaceChildren();
-  if (preview) count.append(el('span','example','示例 · '));
-  count.append(el('span','roundCount',snapshot.total + ' 轮 · '),el('span','',snapshot.entries.length + ' 个问题'));
+  if (preview) count.append(el('span','example','示例 '));
+  count.append(el('span','roundCount',snapshot.total + ' 轮 '),el('span','',snapshot.entries.length + ' 个问题'));
   feedback.textContent = visible.length ? '' : round !== null && (round < 1 || round > snapshot.total)
     ? '当前会话共 ' + snapshot.total + ' 轮，请检查轮次。'
     : filterBy && found.length ? '当前范围内没有「'+filterBy+'」的问题。'
@@ -2211,7 +2270,7 @@ function render() {
       if (hint) {
         const hit=historyHits.get(note.start);
         hint.hidden=!hit;
-        hint.firstChild.textContent=hit?'历史 · 第 '+hit[0]+' 轮':'';
+        hint.firstChild.textContent=hit?'历史第 '+hit[0]+' 轮':'';
         hint.lastChild.textContent=hit?hit[1]:'';
       }
       highlight(item.row,terms);
@@ -2242,6 +2301,7 @@ function syncHeaderHeight() {
 const sizeObserver = new ResizeObserver(() => {
   syncHeaderHeight();
   updateJump();
+  renderJumpMessage();
 });
 sizeObserver.observe(header);
 sizeObserver.observe(list);

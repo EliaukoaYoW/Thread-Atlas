@@ -38,11 +38,40 @@ const uncode=text=>text.replace(/(^|[^\x60])(\x60{1,2})([^\x60\n]+)\2(?!\x60)/g,
 const plain=text=>unbold(uncode(text));
 // Only remove known formatting. A different sentence or a longer quotation
 // must still fail the whole-bubble check.
-export const rendered=text=>plain(text)
+const format=text=>plain(text)
   .replace(/^[ \t]{0,3}(?:>[ \t]?)+(?:[ \t]*)/gm,'')
   .replace(/^[ \t]{0,3}(?:#{1,6}|[-+*]|\d{1,5}[.)])[ \t]+/gm,'')
   .replace(/!?\[([^\]\n]+)\]\((?:https?:\/\/|\/|\.\/)[^()\s]+\)/gi,'$1');
-const visible=text=>rendered(readable(text)).replace(/\s/g,'');
+// One pass over CommonMark escapes. A backslash before a letter (for
+// example in a Windows path) is literal, as are escapes inside inline code.
+const markdownToken=/\\([\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]|\r\n?|\n)|(?<!\x60)(\x60{1,2})([^\x60\n]+)\2(?!\x60)|\0/g;
+const unescapeMarkdown=text=>text.replace(markdownToken,(token,escaped)=>escaped ?? token);
+export function rendered(text) {
+  if (!text.includes('\\')) return format(text);
+  // Protect escaped punctuation before interpreting real markup. Include
+  // literal NULs in the same pass so input cannot impersonate a placeholder.
+  const literals=[];
+  const masked=text.replace(markdownToken,(token,escaped,delimiter,code)=>{
+    const index=literals.push(escaped ?? code ?? token)-1;
+    return '\0'+index+'\0';
+  });
+  return format(masked).replace(/\0(\d+)\0/g,(_,i)=>literals[i]);
+}
+
+// AX can expose literal delimiters or just the inner text. Share this
+// finite list with the remote route; neither locator accepts a partial hit.
+export function questionVariants(raw) {
+  const forms=new Set();
+  for (const source of new Set([readable(raw),raw])) {
+    forms.add(rendered(source));
+    const text=unescapeMarkdown(source);
+    if (text!==source) forms.add(format(text));
+    forms.add(plain(text)).add(uncode(text)).add(unbold(text)).add(text).add(source);
+  }
+  return [...forms];
+}
+const compact=text=>text.replace(/\s/g,'');
+const blocked=text=>unsafe.test(text) || skipRecording(text);
 export const bubble=t=>t.question.slice(0,t.firstPromptLength);
 export function chooseAnchor(turns,round,forSearch=false) {
   const t = fullTurn(turns[round-1]);
@@ -52,9 +81,15 @@ export function chooseAnchor(turns,round,forSearch=false) {
   if (unsafe.test(plain(all)) || skipRecording(plain(all))) return null;
   const decoded=question===t.question ? all : readable(question);
   if (question!==t.question && (unsafe.test(plain(decoded)) || skipRecording(plain(decoded)))) return null;
-  const display=rendered(decoded);
-  if (unsafe.test(display) || skipRecording(display)) return null;
-  const questions=phrases(decoded);
+  const variants=questionVariants(question);
+  const display=variants[0];
+  if (variants.some(blocked) || (question!==t.question && blocked(rendered(all)))) return null;
+  // An escaped clause may have been rejected by the path filter. Prefer
+  // a safe phrase present in both literal and stripped renderings.
+  const stripped=decoded.includes('\\') ? format(unescapeMarkdown(decoded)) : display;
+  const shared=!decoded.includes('\\') ? [] : [...new Set([...phrases(display),...phrases(stripped)])]
+    .filter(s=>display.includes(s) && stripped.includes(s));
+  const questions=[...shared,...phrases(decoded)];
   // The desktop Find box cannot use the native whole-bubble signature.
   // Avoid strings repeated within the same answer or quoted in other turns.
   if (forSearch) {
@@ -79,14 +114,16 @@ export function chooseAnchor(turns,round,forSearch=false) {
     (other.question.includes(phrase) || other.answer.includes(phrase)));
   // A quote can contain every phrase without being the same user message.
   // Identical prompts, including clipped previews, still need a unique reply.
-  const preview=visible(bubble(turns[round-1]));
-  const duplicate=turns.some((other,i)=>i!==round-1 && visible(bubble(other))===preview);
+  const preview=new Set(questionVariants(bubble(turns[round-1])).map(compact));
+  const duplicate=turns.some((other,i)=>i!==round-1 &&
+    questionVariants(bubble(other)).some(v=>preview.has(compact(v))));
   if (questions.length && question.length<=8192 && !duplicate) {
     const common=questions.filter(s=>question.includes(s) && display.includes(s));
     const clean=phrases(display).filter(s=>decoded.includes(s));
-    const phrase=common.find(unique) || clean.find(unique) || common[0] || clean[0] || questions.find(unique) || questions[0];
-    const variants=new Set([question,decoded].flatMap(s=>[s,unbold(s),uncode(s),plain(s),rendered(s)]));
-    return {phrase,distinct:unique(phrase),question:[...variants].flatMap(questionStamp)};
+    const phrase=shared.find(s=>decoded.includes(s) && unique(s)) || shared.find(s=>decoded.includes(s)) ||
+      shared[0] || common.find(unique) || clean.find(unique) ||
+      common[0] || clean[0] || questions.find(unique) || questions[0];
+    return {phrase,distinct:unique(phrase),question:[...new Set([question,...variants])].flatMap(questionStamp)};
   }
   // Equivalent renderings must not be distinguished by formatting alone.
   const candidates=duplicate ? phrases(t.answer) : [...questions,...phrases(t.answer)];
@@ -99,7 +136,7 @@ export function chooseAnchor(turns,round,forSearch=false) {
 // Shared with the other end of the Node/JXA pipe. Direction only, never
 // sufficient evidence to report a hit or select the final message.
 function prefixId(text) {
-  const s=text.replace(/[\s*_#\x60~，。！？,.!?]/g,'').slice(0,12);
+  const s=text.replace(/[\s\\*_#\x60~，。！？,.!?]/g,'').slice(0,12);
   if (s.length<5) return 0;
   let h=0;
   for (let i=0;i<s.length;i++) h=Math.imul(31,h)+s.charCodeAt(i)|0;
@@ -116,10 +153,12 @@ function directionGuide(turns,round) {
     if (i===round-1) prompt=prompts+1;
     prompts+=t.promptCount || 1;
     if (t.index?.sensitive || skipRecording(t.question) || unsafe.test(t.question) || unsafe.test(t.answer)) continue;
-    const raw=readable(bubble(t));
-    const visibleId=prefixId(rendered(raw)),rawId=prefixId(raw);
-    if (rawId && visibleId && rawId!==visibleId) extra.add(rawId);
-    for (const id of new Set([visibleId,rawId])) {
+    const forms=questionVariants(bubble(t));
+    if (forms.some(blocked)) continue;
+    const ids=new Set(forms.map(prefixId));
+    const primary=ids.values().next().value;
+    for (const id of ids) {
+      if (id!==primary) extra.add(id);
       if (id) seen.set(id,seen.has(id) ? 0 : i+1);
     }
     // A virtual page may contain only the answer. A long, unique line can

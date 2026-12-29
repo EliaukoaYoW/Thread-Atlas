@@ -4,7 +4,7 @@ import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { join } from 'node:path';
-import { bubble, chooseAnchor, rendered, validateLink } from './navigate.mjs';
+import { bubble, chooseAnchor, questionVariants, rendered, validateLink } from './navigate.mjs';
 import { fullTurn, readable } from './turn-data.mjs';
 import { unsafe, skipRecording } from './semantics.mjs';
 
@@ -32,10 +32,7 @@ export async function readPair(home,id,now=Date.now()) {
 }
 
 const clean=text=>text.replace(/\s/gu,'');
-const variants=t=>{
-  const raw=bubble(t),decoded=readable(raw);
-  return [...new Set([raw,decoded,rendered(decoded),rendered(raw)].map(clean))];
-};
+const variants=t=>questionVariants(bubble(t));
 const digest=(nonce,s)=>createHash('sha256').update(nonce+'|'+s).digest('hex').slice(0,32);
 const excluded=t=>t.pending || t.index?.sensitive || skipRecording(t.question) ||
   unsafe.test(t.question) || unsafe.test(t.answer) || unsafe.test(rendered(readable(t.question)));
@@ -54,7 +51,7 @@ export function remoteRoute(id,turns,link,pair,now=Date.now()) {
   const nonce=randomBytes(16).toString('hex');
   // One namespace per click. Only the exact target has to be read in full.
   // Omit ambiguous prefixes even when the collision is outside our budget.
-  const marks=new Map(), preview=clean(rendered(readable(bubble(selected))));
+  const marks=new Map(), preview=new Set(variants(selected).map(clean));
   const add=(kind,s,n)=>{
     if (s.length<5 || s.length>8192) return;
     const token=kind+'-'+digest(nonce,s);
@@ -66,9 +63,10 @@ export function remoteRoute(id,turns,link,pair,now=Date.now()) {
     if (n===round) prompt=prompts+1;
     prompts+=turns[i].promptCount || 1;
     // Even an ineligible row can repeat the same visible question.
-    if (n!==round && clean(rendered(readable(bubble(t))))===preview) return {status:'ambiguous'};
-    if (excluded(t)) continue;
-    for (const v of variants(t)) {
+    const forms=variants(t);
+    if (n!==round && forms.some(v=>preview.has(clean(v)))) return {status:'ambiguous'};
+    if (excluded(t) || forms.some(v=>unsafe.test(v) || skipRecording(v))) continue;
+    for (const v of new Set(forms.map(clean))) {
       if (n===round || !t.index || !v.includes('…')) add('atq',v,n);
       if (v.length>28) add('atp',Array.from(v).slice(0,28).join(''),n);
     }
