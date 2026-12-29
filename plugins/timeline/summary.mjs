@@ -1,4 +1,4 @@
-import { choiceParts, supportedReason } from './decision.mjs';
+import { choiceParts, comparedChange, recoveredReason, supportedReason } from './decision.mjs';
 import { bindingKey, topicHint } from './overview.mjs';
 import { adoption, contextualTopic } from './continuity.mjs';
 import { groupIssues, plain, subject } from './lifecycle.mjs';
@@ -6,7 +6,7 @@ import { imageOnly, revisionOf, rangeSignature, turnSignature, requestSignature,
 export { fingerprint, turnSignature } from './turn-data.mjs';
 import { focusNote, headline, titleIssue } from './title.mjs';
 
-import { classify, confirmedCause, failed, openIssue, unresolved, passed, conjecture, suggestion,
+import { classify, confirmedCause, failed, openIssue, unresolved, passed, conjecture, suggestion, resolveStatus,
   measurements, finding, methodScore, reporting, unsafe } from './semantics.mjs';
 
 export const states = ['已处理', '已验证', '仅建议', '待跟进', '已答复', '已中断', '进行中'];
@@ -73,7 +73,22 @@ const pause = /先不(?:做|用|改|实施|执行|处理|采用)|暂(?:不|缓)|
 const explicitMethod = /^(?:修复方案|实际采用的?方案|已采用方案|最终方案|实际改动|修复方式|修复方法|实现方式|采用方法|最终选择|解决方案|方案|方法)[：:]\s*/;
 const followEvidence = /^(?:再测|继续验证|复测|测试|结果|验证|回归|现在呢|还会|再检查)/;
 const trimLabel = s => s.replace(/^(?:结论|结果|验证结果|验证|剩余事项|未决|待办)[：:]\s*/,'');
-const joinFacts = (a,b) => a && b && a !== b ? a + (/[。.!?！？]$/.test(a) ? ' ' : '。') + b : a || b || '';
+const joinFacts = (a,b) => a && b && a !== b ? a +
+  (/[。！？；，：]$/.test(a) ? '' : /[.!?;]$/.test(a) ? ' ' : '。') + b : a || b || '';
+const sentences=xs=>xs.reduce(joinFacts,'');
+const techNames=s=>s.replace(/(?:微软)?视窗(?:平台|系统|操作系统)/g,'Windows').replace(/\bGithub\b/g,'GitHub');
+function decisionFor(t,action,title='') {
+  if (!action || t.index?.sensitive || unsafe.test(t.answer) || unsafe.test(t.question)) return {};
+  const removal=/移除|撤掉|撤除|回滚|弃用|放弃|取消/;
+  const method=removal.test(action) && removal.test(title) ? action+' '+title : action;
+  const rationale=recoveredReason(method,t.answer,t.question);
+  let evolution=(revoked.test(t.answer) && localChange(t)) || comparedChange(t.answer,method);
+  if (!evolution && rationale) {
+    const change=parts(t.answer).find(s=>/^已(?:移除|撤掉|撤销|放弃|回滚)[^，。]{2,22}[，。]/.test(s));
+    if (change && removal.test(method) && !/改用|改为|换成/.test(change)) evolution=change.split(/[，。]/)[0]+'。';
+  }
+  return {rationale,evolution};
+}
 
 const estimate = /^(?:假设|假如|如果|预计|例如|示例|按每|以每|粗略估算)|(?:估算如下|假设每|预估如下)/;
 const quantity = /\d[\d,.]*\s*(?:[kmgt]i?b|字节|毫秒|秒|分钟|小时|ms\b|元|%)/i;
@@ -200,7 +215,9 @@ function summarize(group) {
       const choice=choiceParts(method);
       action=choice?.method || method;
       const requested=choiceParts(t.question)?.reason;
-      rationale=choice?.reason || (requested && supportedReason(action,requested,t.answer,t.question) ? requested : '');
+      const recovered=decisionFor(t,action);
+      rationale=choice?.reason || (requested && supportedReason(action,requested,t.answer,t.question) ? requested : recovered.rationale);
+      if (recovered.evolution) evolution=recovered.evolution;
       attempt = '';
       verified = false;
       outcome = remaining = '';
@@ -263,7 +280,7 @@ function modelView(note, group, previous) {
   const allSteps = parts(original).flatMap(clauses);
   const revokedAt = allSteps.findLastIndex(s=>revoked.test(s));
   const steps = allSteps.slice(revokedAt+1);
-  let action = steps.filter(s => methodScore(s,true)).join(' ');
+  let action = sentences(steps.filter(s => methodScore(s,true)));
   const canceled = (revokedAt >= 0 && !action) || [outcome,remaining].some(s => revoked.test(s)) ||
     pause.test(group.at(-1).question) || state === '仅建议' || kind === '咨询';
   const negative = failed.test(outcome) && !parts(outcome).flatMap(clauses).some(passed);
@@ -277,7 +294,7 @@ function modelView(note, group, previous) {
   }
   // Older summaries frequently store verification inside the action. Keep
   // that evidence when replacing generic progress with a concrete method.
-  const evidence = steps.filter(passed).join(' ');
+  const evidence = sentences(steps.filter(passed));
   if (evidence && !canceled && !negative && !passed(outcome)) {
     if (!remaining && unresolved(outcome)) {
       remaining = outcome;
@@ -295,26 +312,28 @@ function modelView(note, group, previous) {
     const good = fragments.filter(passed);
     const open = fragments.filter(unresolved);
     if (good.length && open.length) {
-      remaining = open.join(' ');
-      outcome = fragments.filter(s => !unresolved(s)).join(' ');
+      remaining = sentences(open);
+      outcome = sentences(fragments.filter(s => !unresolved(s)));
     }
   }
   if (state !== '仅建议' && state !== '已中断' && (remaining || unresolved(outcome))) state = '待跟进';
   if (state === '已验证' && reporting(outcome) && !passed(outcome) && !measurements.test(outcome)) state = '已处理';
   const choice=choiceParts(action);
-  if (choice) action=choice.method;
-  const reasonText=choice?.reason || note.rationale;
-  const rationale=reasonText && action && (note.checkedReason && !choice ||
+  if (choice && group.some(t=>supportedReason(choice.method,choice.reason,t.answer,t.question))) action=choice.method;
+  const recovered=group.length===1 && (!note.rationale || !note.evolution) ? decisionFor(group[0],action,question) : {};
+  const reasonText=note.rationale || recovered.rationale || choice?.reason;
+  const rationale=reasonText && action && (reasonText===recovered.rationale || note.checkedReason && !choice ||
     group.some(t=>supportedReason(action,reasonText,t.answer,t.question))) ? reasonText : '';
   const reason = cause || (continuation && !canceled && previous.action === action && previous.cause);
-  return {
+  return resolveStatus({
     question,kind:kind || classify(group[0].question,action),state,action,outcome,
+    ...(note.caveat && {caveat:note.caveat}),
     ...(note.topic && {topic:note.topic}),
     ...(rationale && {rationale}),
-    ...(note.evolution && {evolution:note.evolution}),
+    ...((note.evolution || recovered.evolution) && {evolution:note.evolution || recovered.evolution}),
     ...(reason && {cause:reason}),...(remaining && {remaining}),
     ...(negative && !canceled && original && methodScore(original,true) && {attempt:original})
-  };
+  },{question:group.at(-1).question,answer:group.at(-1).answer,stored:true});
 }
 
 export function indexNotes(turns, saved = [], automatic = [], filled = []) {
@@ -362,7 +381,7 @@ function addStep(core,extra) {
   // Keep the core and most recent exceptions within a bounded display size.
   const steps=parts(core);
   const missing=steps.filter(s=>!b.includes(normalize(s)));
-  const joined=joinFacts(steps.length ? missing.join(' ') : core,extra);
+  const joined=joinFacts(steps.length ? sentences(missing) : core,extra);
   if (joined.length<=180) return joined;
   return clip(joinFacts(clip(steps[0]||core,90),extra),180);
 }
@@ -376,6 +395,9 @@ function evolve(prior,next,t,note,pr) {
   if (next.evolution && next.action && prior.cause && !next.cause &&
       !/误判|推翻|判断有误|原因有误|并非|另有原因|重新定位/.test(t.answer)) next.cause=prior.cause;
   if (!next.evolution && prior.evolution) next.evolution=prior.evolution;
+  if (prior.action && /^(?:已)?(?:将.{0,16})?发布(?:了|为|到|至|版本|新版|修复|正式)/.test(next.action) &&
+      /已发布|发布成功/.test(next.outcome) && !/采用|改用|替换|移除|新增|删除|修正|改为/.test(next.action))
+    next.action=prior.action;
   if (acceptance.test(t.question) && prior.action && prior.outcome && !next.remaining &&
       !unresolved(next.outcome) && !/改用|改为|换成|替换|撤回|放弃|回滚/.test(next.action+' '+next.outcome) &&
       !measurements.test(next.outcome) && !passed(next.outcome) && next.state!=='仅建议')
@@ -411,6 +433,10 @@ function keepTitle(prior,next,base,hadModel,hasModel) {
   if (!prior) return false;
   if (base) return true;
   if (hadModel!==hasModel) return hadModel;
+  if (hasModel && (prior.kind==='咨询' || prior.kind==='排查' && /^验证/.test(prior.question) || prior.state==='仅建议' ||
+      /^(?:评估|规划|确定.{2,24}顺序|确认.{2,24}能否)/.test(prior.question)) &&
+      ['修复','开发'].includes(next.kind) && next.action && next.state!=='仅建议' &&
+      !/^(?:建议|评估|规划|确定.{2,24}顺序)/.test(next.question)) return false;
   return subject(prior.question) && prior.question!=='待确认的讨论主题' &&
     !(prior.state==='仅建议' && next.action);
 }
@@ -438,12 +464,10 @@ function groupView(turns,{completed,priorNotes},{numbers,base,pr,relatedStart,su
     if (note) {
       next=modelView(note,[t],view);
       if (numbers.length>=2) {
-        const change=note.evolution ? joinFacts(note.evolution,note.action) : (next.attempt && note.outcome
-          ? clip(next.attempt,30)+' '+note.outcome
-          : note.action && note.action!==view?.action && next.action
-            ? note.action : note.outcome || note.remaining || note.action);
-        if (change) history[round]=next.rationale && !note.action?.includes(next.rationale)
-          ? clip(joinFacts(change,'选择理由为'+next.rationale),300) : clip(change,64);
+        const change=sentences([next.evolution,next.attempt || (next.action && note.action),
+          next.rationale && note.action && !note.action.replace(/防止/g,'避免').includes(next.rationale) && '选择理由为'+next.rationale]);
+        const result=note.outcome || note.remaining;
+        if (change || result) history[round]=techNames(joinFacts(clip(change,190),clip(result||'',108)));
       }
       j++;
     } else {
@@ -481,6 +505,9 @@ function groupView(turns,{completed,priorNotes},{numbers,base,pr,relatedStart,su
   // against the original request before letting it replace the first goal.
   if (numbers.length>1 && !base && automatic && view.question!==completed[start-1]?.question)
     view=focusNote(view,numbers.map(n=>turns[n-1]));
+  view=resolveStatus(view,{question:turns[end-1].question,answer:turns[end-1].answer,stored:!!base || !!completed[end-1]});
+  for (const key of ['question','action','cause','outcome','topic','remaining','caveat','evolution','rationale'])
+    if (view[key]) view[key]=techNames(view[key]);
   return {start,end,time:turns[end-1].time,...view,
     ...(numbers.length!==end-start+1 && {rounds:numbers}),
     ...(pr && {pr:'PR #'+pr.number}),...(relatedStart && {relatedStart}),

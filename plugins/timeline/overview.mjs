@@ -3,8 +3,8 @@ import { fingerprint, members, turnSignature } from './turn-data.mjs';
 export const bindingKey=(note,turns)=>fingerprint([note.start,note.question,
   members(note).map(n=>turnSignature(turns[n-1]))]).slice(0,32);
 
-// Local projection over issue titles. Semantic bindings outrank lexical
-// matches. Never mine solution details or test fixtures for topic names.
+// Local projection over issue titles. Never mine solution details or test
+// fixtures for topic names, or transfer a platform label between issues.
 const words=new Intl.Segmenter('zh-CN',{granularity:'word'});
 const key=s=>s.normalize('NFKC').toLowerCase().replace(/\s+/g,'');
 const vague=/^(?:对话时间线|时间线插件|时间线|插件|codex插件|codex|用户|界面|功能|问题|方案|系统|项目|后台|摘要|设置|设计|性能|测试|验证|优化|修复|调整|更新|开发|处理|实现|改进|支持|检查|说明|使用|代码|当前会话|会话|技术问题|其他|未分类|pr|api|feature|plugin|update|review|fix|the|test)$/i;
@@ -31,6 +31,35 @@ const categoryRules=[
   ['插件安装与入口',/(?:插件.{0,3}(?:安装|入口|接入)|安装.{0,10}入口)/],
   ['会话概览',/(?:会话|对话)(?:的)?概览/]
 ];
+const navigation=/(?:主对话|原文|轮次|历史|会话|消息|时间线|远程|本机|本地|跨设备).{0,10}(?:定位|跳转)|定位.{0,8}(?:主对话|助手|跳转|交互|界面|导航)|跳转主对话|定位后时间线/;
+const remote=/远程|远端|服务器|跨设备|跨主机/;
+export function canonicalTopic(title,value) {
+  const hint=topicHint(title,value);
+  const text=title+' '+(hint||'');
+  if (/(?:地图|坐标|地理|位置服务|产品定位|市场定位|定位根因|定位故障)/.test(title)) return hint;
+  if (/(?:服务器|远程|远端).{0,10}(?:信任|授权|认证)|辅助功能权限/.test(title) && /定位/.test(text) && !/跳转|定位/.test(title))
+    return '定位与授权';
+  if (/(?:轮次|问答|摘要|多轮|问题|追问).{0,8}(?:归并|合并)|多轮修订/.test(title) && !/定位|标题|后台摘要/.test(title)) return '问题归并';
+  if (/公开发行|发布维护|更新升级|插件更新|更新包|检查更新|版本热加载|版本发布|安装包|自更新|更新校验|发布正式版|发布.{0,12}修复版本/.test(text) &&
+      /插件|时间线|定位|安装包|更新包|检查更新|公开发行|版本发布维护/.test(text))
+    return '插件发布与更新';
+  if (/插件.{0,4}安装|安装.{0,10}入口/.test(title)) return '插件安装与入口';
+  if (navigation.test(text) || /^(?:定位|消息导航|对话跳转)$/.test(hint||'')) {
+    if (remote.test(title)) return '远程会话定位';
+    if (/本机|本地|主对话|历史定位/.test(title)) return '主对话定位';
+    return remote.test(hint||'') ? '远程会话定位' : '主对话定位';
+  }
+  if (/后台摘要|自动摘要|自动提炼摘要|时间线自动补齐/.test(text)) return '后台摘要';
+  if (/摘要质量|摘要标题|模型标题|摘要事实|摘要来源|标题提炼|摘要字段|方案取舍摘要/.test(text)) return '摘要质量';
+  if (/会话概览|对话概览/.test(text)) return '会话概览';
+  if (/面板交互|时间线.{0,10}(?:视觉|交互|底部操作|帮助区|标题模式|只看标题|标题切换)|导航体验|设置展示|设置界面|时间线界面/.test(text)) return '时间线交互';
+  if (!hint) return;
+  const stem=alias(hint).replace(/(?:优化|增强|改进|调整|改造|修复|升级|排查|体验|重构|维护|完善|改良|提升)+$/,'');
+  const compound=stem.match(/^(导出|导入|上传|下载|备份|同步)([\p{L}]{2,6})$/u);
+  if (compound && !/^(?:数据|文件|接口|服务|任务)$/.test(compound[2])) return compound[2]+compound[1];
+  return stem.length>=4 && usable(stem) ? stem : hint;
+}
+
 function candidates(title) {
   const result=new Map();
   const add=name=>{if (usable(name)) result.set(key(name),name);};
@@ -81,16 +110,17 @@ export function topicsFor(entries) {
   const ready=entries.filter(n=>n.state!=='进行中' && n.state!=='已中断' &&
     n.question && n.question!=='待确认的讨论主题' && (n.action || n.outcome || n.remaining || n.attempt));
   if (ready.reduce((sum,n)=>sum+(n.rounds?.length ?? (n.end-n.start+1)),0)<3) return [];
-  const counts=new Map(),rows=[],hints=new Map();
+  const counts=new Map(),rows=[],hints=new Map(),labels=new Map();
   for (const note of ready) {
     const names=candidates(note.question);
-    const hint=topicHint(note.question,note.topic);
+    const hint=canonicalTopic(note.question,note.topic);
     if (hint) {
+      labels.set(key(hint),hint);
       names.set(key(hint),hint);
       // Propagate an abstract name to another title only when the specific
       // compound uniquely identifies that name in this snapshot.
       for (const id of names.keys()) {
-        if (id.length<4) continue;
+        if (!note.topic || id.length<4 || remote.test(hint) || /定位|跳转|安装|发布/.test(hint)) continue;
         if (!hints.has(id)) hints.set(id,hint);
         else if (key(hints.get(id) || '')!==key(hint)) hints.set(id,null);
       }
@@ -101,9 +131,17 @@ export function topicsFor(entries) {
   const groups=new Map();
   for (const {note,names,hint} of rows) {
     let best=hint || note.question,weight=0;
-    for (const [id,name] of hint ? [] : names) {
+    for (const [id,name] of names) {
       const count=counts.get(id);
       if (count<2) continue;
+      // Reuse a shorter, independently named compound shared by both
+      // titles and labels. Never erase a prefix such as 本地 or 远程.
+      if (hint) {
+        if (id.length>=4 && labels.has(id) && key(hint).startsWith(id) &&
+            /^(?:响应|速度|延迟|性能|超时|错误|异常|失败|重试|策略|可靠性|稳定性)+$/.test(key(hint).slice(id.length)) &&
+            id.length>weight) {best=labels.get(id);weight=id.length;}
+        continue;
+      }
       const score=count+(hints.get(id) ? 1 : 0);
       if (score>weight || (score===weight && id.length>key(best).length)) {
         best=hints.get(id) || name;

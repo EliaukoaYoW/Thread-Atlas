@@ -1,10 +1,10 @@
-import { supportedReason } from './decision.mjs';
+import { confirmedChange, recoveredReason, supportedReason } from './decision.mjs';
 import { adoption, remedy } from './continuity.mjs';
 import { priorCatalogue, resolveReference } from './directory.mjs';
 import { headline } from './title.mjs';
 import { historyQuestion, fullTurn, turnSignature, fingerprint } from './turn-data.mjs';
 import { clip } from './summary.mjs';
-import { unsafe, skipRecording, methodScore, unresolved, measurements, passed } from './semantics.mjs';
+import { unsafe, skipRecording, methodScore, resolveStatus, measurements } from './semantics.mjs';
 import { saveRows } from './backfill.mjs';
 import { defaults, qualityLevels } from './preferences.mjs';
 
@@ -56,9 +56,18 @@ export function selectRounds(turns,index,now,excluded=new Set()) {
 }
 
 function strip(text) {
-  return text.replace(/\x60{3}[\s\S]*?(?:\x60{3}|$)/g,' … ')
+  return text.replace(/(?:\x60{3}|~{3})([\s\S]*?)(?:\x60{3}|~{3}|$)/g,(_,block)=>{
+    // Do not promote a code sample to a result or replay a long trace.
+    if (unsafe.test(block) || /BEGIN .*KEY|(?:secret|access[_-]?key|authorization|cookie|pwd|credential|密钥)\s*[:=]|(?:gh[pousr]_|github_pat_|AKIA)[\w-]{10,}/i.test(block)) return ' … ';
+    const code=block.replace(/^[\w+-]{1,16}\s*\n/,'').trim();
+    const keep=code.length<=220 ? code : code.split('\n').filter(line=>
+      /\b(?:pass(?:ed)?|fail(?:ed|ure)?|errors?|p9[059])\b|\d\s*ms\b|测试通过|失败|耗时/i.test(line) &&
+      line.length<=180).slice(0,5).join('\n');
+    const safe=keep.replace(/(?:[A-Za-z]:[\\/]|(?:^|(?<=[\s="'(]))(?:\.{1,2}|~)?\/)[^\s"'<>）)]+/gm,'[路径]');
+    return safe ? '\n[代码或日志]\n'+clip(safe,360)+'\n[/代码或日志]\n' : ' … ';
+  })
     .replace(/!\[[^\]\n]*\]\([^)\n]*\)|data:image\/[^\s]+/gi,'[图片]')
-    .replace(/https?:\/\/[^\s)）]+|(?:file:\/\/)?\/(?:Users|home|private|var|tmp)\/[^\s)）]+/g,'[链接或路径]')
+    .replace(/https?:\/\/[^\s)）]+|(?:file:\/\/)?(?:[A-Za-z]:[\\/]|~?\/(?:Users|home|private|var|tmp|root|opt|etc|mnt|srv|usr|Volumes|workspaces)\/)[^\s)）]+/gi,'[链接或路径]')
     .replace(/(?<![\w.+-])[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi,'[邮箱]').trim();
 }
 
@@ -122,35 +131,41 @@ const retest=/^(?:在.{1,14}?(?:上|端)|仅|已|对.{1,16}进行|重新|再次)
 const progress=/^(?:本次|已经|已)?(?:完成|处理|修复|更新|解决|测试通过|发布|上线)(?:了|该|本次|这个|问题|功能|代码|任务|工作|修复|修改|优化|更新|改动|测试|版本|[。！!.\s])*$/;
 // Keep the quote transient. A real change and a reason must both appear in
 // this turn, never just in the example, the prior note or the model output.
-const choice=/放弃|未采纳|未选|没选|撤回|撤销|撤掉|弃用|改(?:用|为)|换(?:成|用)|回滚|不再(?:使用|用)|取代|淘汰|revert|dropped|instead|switched|rejected/i;
-const rationale=/因为|由于|因此|导致|因.{2}|无法|不能|不到|不支持|不满足|不及时|太慢|过高|过大|延迟|丢失|失效|影响|限制|失败|仍然|为了|避免|because|due to|caused|failed/i;
-function supportedChange(r,quote,text) {
+function supportedChange(r,quote,text,action) {
   if (typeof text!=='string' || typeof quote!=='string' || quote.length>90 || compact(quote).length<4 ||
       ![r.question,r.answer].some(s=>s && compact(s).includes(compact(quote)))) return false;
-  const actual=r.answer.split(/[。！？\n]/).filter(s=>!/(?:如果|假如|建议|计划|打算|考虑|比如|例如|假设|可能|并未|没有改|尚未|would|could|should|example)/i.test(s));
-  return actual.some(s=>choice.test(s)) && choice.test(text) && rationale.test(quote) &&
-    !/(?:如果|假如|比如|例如|假设|可能|计划|建议|[?？])/.test(quote);
+  return confirmedChange(r.answer,r.question,quote,text,action);
 }
 export function checkReviewNote(r,note) {
   const {evidence,changeEvidence,...n}=note;
   // An unsupported rationale should not cost a retry or overwrite a sound result.
-  if (n.evolution && !supportedChange(r,changeEvidence,n.evolution)) delete n.evolution;
+  if (n.evolution) {
+    const change=supportedChange(r,changeEvidence,n.evolution,n.action);
+    if (change) n.evolution=change;
+    else delete n.evolution;
+  }
   if (n.round!==r.round || typeof evidence!=='string' || compact(evidence).length<3 || evidence.length>90 ||
       !compact(r.answer).includes(compact(evidence)) || typeof n.outcome!=='string' || typeof n.action!=='string' ||
       (!n.outcome.trim() && !n.remaining?.trim()) || (n.action && compact(n.action)===compact(n.outcome)) ||
       progress.test(n.action) || (n.action && !methodScore(n.action,true) && !retest.test(n.action)))
     throw Error('缺少可核对的结论或具体方法。');
-  if (n.state==='已验证') {
-    const proof=r.answer.split(/[。！？\n]/);
-    if (n.remaining || unresolved(n.outcome) || unresolved(evidence)) n.state='待跟进';
-    else if (!proof.some(s=>passed(s) || (!unresolved(s) && !/未|没有|失败|假设|如果/.test(s) &&
-        /复测.{0,15}正常|实测.{0,24}\d|验证成功|恢复正常|符合预期|verified successfully/i.test(s))))
-      n.state='已处理';
+  // A prior note provides context, not evidence of a new test (or its
+  // absence). Keep the current result even if the model appended a recap.
+  if (r.prior && n.outcome) {
+    const current=n.outcome.split(/(?<=[。！？；])/u).filter(s=>
+      !/^\s*(?:此前|之前|前次|上轮|上一轮|遗留).{0,50}(?:未获|未经|未再|尚未|仍未|未新增|仍待)/.test(s) ||
+      compact(r.answer).includes(compact(s))).join('');
+    if (current.trim()) n.outcome=current;
   }
-  if (n.continues && n.state==='已验证' && retest.test(n.action) && !/改用|改为|修复|替换|新增/.test(n.action))
-    n.action='';
-  if (n.rationale && !supportedReason(n.action,n.rationale,r.answer,r.question)) delete n.rationale;
-  return n;
+  const checked=resolveStatus(n,{...r,evidence});
+  if (checked.continues && checked.state==='已验证' && retest.test(checked.action) && !/改用|改为|修复|替换|新增/.test(checked.action))
+    checked.action='';
+  if (checked.rationale && !supportedReason(checked.action,checked.rationale,r.answer,r.question)) delete checked.rationale;
+  if (!checked.rationale && checked.action && checked.state!=='仅建议') {
+    const reason=recoveredReason(checked.action,r.answer,r.question);
+    if (reason && (!n.rationale || n.rationale.includes(reason))) checked.rationale=reason;
+  }
+  return checked;
 }
 
 // Regenerate the excerpts after the remote call, on the serialized refresh

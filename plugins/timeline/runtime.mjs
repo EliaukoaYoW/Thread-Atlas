@@ -326,7 +326,7 @@ async function timeline(id,turns,args,{auto,compatible,slot,busy,force}) {
   // Invalidate an old grouping once, not on each compatible plugin update.
   const prefs=await preferences();
   const navigation=searchOnly && (await canNavigate(id) ? 'navigator' : 'search');
-  const versionOf=()=>fingerprint(['groups-v14',revisionOf(turns),source,prefs.grouping,
+  const versionOf=()=>fingerprint(['groups-v15',revisionOf(turns),source,prefs.grouping,
     ...(navigation ? [navigation] : [])]);
   let revision=versionOf();
   let review,showDefault;

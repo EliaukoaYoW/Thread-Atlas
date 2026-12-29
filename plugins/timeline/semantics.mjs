@@ -12,9 +12,10 @@ export const semanticFields = {
   evolution:{type:'string',maxLength:150,description:'仅在对话明确说明取舍时，简述放弃的方案及理由，区分评估后未采纳和实施后撤回。不要把建议写成尝试，也不要从先后顺序猜测原因。'},
   action:{type:'string',maxLength:180,description:methodGuide+'明确的采用依据放在 rationale。排查写如何得到证据，选型写选择和依据。未采纳、已撤回、已证伪的尝试不进入方案。纯咨询、仅建议时传空字符串。'},
   outcome:{type:'string',maxLength:180,description:'逐项回答提问。定量问题提取实测总数、单位和统计范围，区分估算与实测。判断问题给出有依据的明确回答。保留验证范围，包括局部通过。仅建议时注明未实施。'},
-  remaining:{type:'string',maxLength:140,description:'可选。分别列出未验证的范围、仍失败的场景或待确认事项，不覆盖已得出的结论。'}
+  remaining:{type:'string',maxLength:140,description:'只写妨碍当前目标完成的具体缺陷或仍未验证的必要验收项。'},
+  caveat:{type:'string',maxLength:140,description:'非阻塞的使用条件、平台限制或验证范围。'}
 };
-export const stateGuide = '已验证须有明确验证结果。尚有必要验证未完成时用待跟进，已经通过的范围仍写入 outcome。单纯解释用已答复，未实施的提议用仅建议。';
+export const stateGuide = '已验证须有明确验证结果。只有目标未完成、必要验收缺失或缺陷未解决且写明 remaining 时才用待跟进。刷新说明、平台边界和后续建议不算阻塞。单纯解释用已答复，未实施的提议用仅建议。';
 
 export const unsafe = /(?:sk-[\w-]{16,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|Bearer\s+\S{8,}|(?:密码|口令|api[_ -]?key|password|token)\s*[=:：]\s*\S+)/i;
 export function readSemantics(input) {
@@ -51,6 +52,91 @@ export const openIssue = /未验证|未测试|未覆盖|未完成|未实施|未�
 const passage = /(?:验证|复测|测试|检查|回归|构建|用例|桌面端|移动端|并发请求)(?:已|全部|均|都|已全部|均已|均已全部)?通过|(?:\d+\s*项?)(?:全数|全部|均)?通过|(?:测试|用例|复测|检查).{0,8}(?:全部|均已|均)通过|(?:已|，|,|^)通过\s*\d+\s*(?:项|个|组).{0,10}(?:测试|检查|用例)|未发现异常|未再复现|(?:复测|回归).{0,8}未再(?:卡住|报错|闪退|超时|崩溃)|\b(?:tests? pass(?:ed)?|verified|checks? pass(?:ed)?)\b/i;
 export const passed = s => passage.test(s) && !failed.test(s) && !hypothetical.test(s) && !suggestion.test(s) && !/(?:未|没有|尚未|不|not )verified|(?:未|没能|没有|尚未)通过|(?:预计|有望|若|如果).*通过/i.test(s);
 export const unresolved = s => failed.test(s) || openIssue.test(s);
+
+// A boundary is relative to the user's goal. Keep limitations visible without
+// turning setup instructions or future work into outstanding defects.
+const ship=/发布|发(?:正式|测试|新)?版|发行|上线|部署|上架|(?<!#)\brelease\b(?!\s*\()/i;
+const verifyGoal=/实测|复测|真机|验收|验证|测试|核实|核对/;
+const defect=/未解决|未修复|未修好|待修复|待解决|仍(?:然)?(?:无法|不能|失败|报错|崩溃|会卡|有缺陷|未恢复|不行|会丢|会闪退)|被阻塞|未达标|待排查|未通过|尚未完成|尚未实施|目标未|待评审|等待评审|changes requested|blocked|still fails/i;
+const evidencePass=/实测.{0,25}(?:正常|成功|准确|可行)|复测.{0,15}正常|(?:校验|验证|跳转|定位|回归).{0,16}(?:成功|通过)|恢复正常|符合预期|verified successfully/i;
+const segments=s=>(s||'').split(/(?<=[。！？；;])|\n/u).map(x=>x.trim()).filter(Boolean);
+export function verifiedEvidence(text) {
+  const narrative=text.replace(/(?:\x60{3}|~{3})[\s\S]*?(?:\x60{3}|~{3}|$)|\[代码或日志\][\s\S]*?(?:\[\/代码或日志\]|$)|^\s*>.*$/gm,'');
+  return segments(narrative).some(s=>!/假设|示例|举例|比如|例如|未通过|未能|不符合|未恢复|未验证/.test(s) &&
+    (passed(s) || (evidencePass.test(s) && !conjecture(s) && !/没有|尚未|失败/.test(s))));
+}
+function blocking(text,goal,explicit) {
+  const s=text.replace(/\s/g,'');
+  if (!s || /^(?:无|无未决项|暂无|没有|不适用|无须跟进)[。.]?$/.test(s)) return false;
+  if (/^(?:尚未|还没|未)开始(?:修复|实施|处理|开发)|^(?:没有|无一项|没有任何)(?:测试|用例|检查)(?:能|已)?通过/.test(s)) return true;
+  if (/未发现(?:异常|问题)|尚无异常|无需重启/.test(s) && !defect.test(s)) return false;
+  if (/^(?:已经?|现已)?(?:修复|解决|排除|消除)了?/.test(s) &&
+      !/仍|尚未|未完成|不能|无法|未通过|未解决|未修复/.test(s)) return false;
+  if (defect.test(s) || /(?:构建|测试|回归|检查|验证|验收|部署|发布|运行)失败|缺陷仍在|核心.{0,12}未完成|(?:评审|审查|review|发现).{0,24}(?:失败|缺陷|报错|误拦截)|仍.{0,4}(?:卡住|闪退|超时|报错)|未能完成/i.test(s))
+    return !/^(?:之前|此前|原先|曾经)|(?:随后|现已|已重新|重试后).{0,15}(?:通过|成功|修复)/.test(s);
+  const requestedShip=ship.test(goal.replace(/\x60[^\x60]*\x60|(?:暂不|不必|无需|不要|尚未|先不|不要求).{0,5}(?:发布|上线|发版|部署)/g,''));
+  if (ship.test(s) && /尚未|未(?:正式|公开|发|部|上)|未包含|待发|还没/.test(s))
+    return requestedShip && !/许可证|后续版本/.test(s);
+  if (/尚未安装|未能安装/.test(s))
+    return !/先不|暂不|不必|无需|不要|仅改|只改/.test(goal) && (/安装|部署|启用/.test(goal) ||
+      /修复|解决/.test(goal) && /安装到(?:日常|生产|目标)环境/.test(s));
+  if (/^(?:建议|可选|下一步|后续建议|如需|若|如果)/.test(s)) return false;
+  if (/(?:不支持|暂不兼容|仅支持|待适配|尚未适配)/.test(s)) {
+    const platform=s.match(/windows|macOS|mac|linux|安卓|移动端|桌面端/i)?.[0];
+    return !!(platform && goal.split(/[，。？！；\n]/).some(part=>part.toLowerCase().includes(platform.toLowerCase()) &&
+      /修复|适配|支持|实现|解决/.test(part) && !/无需|不用|不必|不要求|暂不/.test(part)));
+  }
+  if (/(?:尚未|未|待)(?:测试|验证|复测|实测|验收|回归)|未通过验收|未覆盖/.test(s)) {
+    if (/长期|持续观察|未来|逐轮调用|额外|后续|长期表现/.test(s) && !/长期|持续观察/.test(goal)) return false;
+    if (verifyGoal.test(goal) || /验收|必要|核心|移动端|桌面端|真机|生产环境/.test(s)) return true;
+    return !/当前窗口|真实模型|真实长会话|后续|额外|未要求/.test(s);
+  }
+  if (/^(?:建议|可选|下一步|后续|如需|若|如果)|待观察|可能|风险|限制|授权|信任|审阅|需.{0,8}(?:刷新|重开|重新打开|重启|配对)|打开.{0,8}时间线|仍需更新|热(?:更新|切换|加载)|当前(?:窗口|标签)|未直接核对|未实际滚动/.test(s))
+    return /尚未确认|未确认|仍需|未实际/.test(s) && verifyGoal.test(goal) && /真机|当前窗口|当前标签|实际滚动|热切换/.test(goal);
+  if (/待确认|待验证|待查|待处理|未完成|尚未(?:修复|实现|解决|执行)|仍需(?:修复|排查)|无法(?:完成|运行)|未能(?:完成|修复)|仍受影响/.test(s)) return true;
+  return explicit && /待核实|待解决|阻止|修复中|仍有|还需|仍需|尚缺|缺少|尚未恢复|未生效|没解决|还没完成|无法|报错|卡住|失败|超时|未部署|未修|未重试|没通过|pending|failed/i.test(s);
+}
+
+// Shared by the worker and read-only historical projection. A concrete failed
+// acceptance check can be recovered from the outcome even if the model omitted it.
+export function resolveStatus(note,{question='',answer='',evidence='',stored=false}={}) {
+  if (['进行中','已中断'].includes(note.state)) return note;
+  const n={...note}, consultation=n.kind==='咨询' && !n.action && !n.attempt && !!n.outcome;
+  const issues=[],limits=segments(n.caveat);
+  const advice=n.state==='仅建议';
+  const remaining=segments(n.remaining).flatMap(s=>s.split(/(?<=未(?:公开|正式)?发布|未发版)[，,]/u));
+  for (const s of remaining) {
+    if (!advice && !consultation && blocking(s,question,true)) issues.push(s);
+    else if (!n.outcome?.includes(s) && !/^(无|暂无|无未决项)[。.]?$/.test(s)) limits.push(s);
+  }
+  if (!consultation && !advice && !issues.length) {
+    const problem=segments(n.outcome).find(s=>blocking(s,question,false)) ||
+      (evidence && blocking(evidence,question,false) && evidence);
+    if (problem) issues.push(problem);
+  }
+  const combine=xs=>[...new Set(xs)].join('\n').replace(/([。；;])\n/g,'$1').replace(/\n/g,'。')
+    .replace(/[；;]$/,'。').slice(0,140);
+  if (issues.length) {
+    n.remaining=combine(issues);
+    n.state='待跟进';
+  } else {
+    delete n.remaining;
+    if (!advice) {
+      if (consultation) n.state='已答复';
+      else if (n.state==='待跟进' || n.state==='已验证') {
+        const proof=answer || n.outcome;
+        // Stored notes may retain a retest result omitted from a bounded
+        // transcript preview. A new model result cannot validate itself.
+        const recorded=stored && n.state==='已验证' && !failed.test(answer) &&
+          !/尚未测试|未经验证|未做验证|未执行测试|未运行测试|没有测试通过/.test(answer) && verifiedEvidence(n.outcome);
+        n.state=n.outcome && (verifiedEvidence(proof) || recorded) ? '已验证':'已处理';
+      }
+    }
+  }
+  if (limits.length) n.caveat=combine(limits);
+  if (!n.outcome && !n.action && !n.remaining && n.caveat) {n.outcome=n.caveat;delete n.caveat;}
+  return n;
+}
 export const conjecture = s => hypothetical.test(s) || suggestion.test(s) || negative.test(s);
 export const causeLine = /^(?:经(?:排查|确认)[，, ]*)?(?:(?:确认|定位到|已定位到|已确认)?(?:根因|原因)(?:是|为|在于|[：:])|root cause[: ])\s*/i;
 export const measurements = /\d\s*(?:%|毫秒|秒|分钟|小时|个|条|次|项|[kmgt]b|ms\b)/i;

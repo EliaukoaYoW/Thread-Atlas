@@ -128,6 +128,33 @@ function related(prior,next,titles) {
     prior.some(t=>t.question && overlap(t.question,next.question));
 }
 
+const inquiry=n=>['咨询','排查','选型'].includes(n.kind) || n.state==='仅建议';
+const shipped=/(?:已(?:经)?(?:正式)?(?:发布|发版|上线)|正式版.{0,6}发布成功|(?:安装|部署).{0,12}(?:验证完毕|验证通过|验收通过)|released successfully)/i;
+function phaseBoundary(last,completed,note,text) {
+  const prior=completed[last.numbers.at(-1)-1];
+  if (!note || !prior || last.base || last.pr || last.submitted || revisionOnly.test(text)) return false;
+  const a=prior.question,b=note.question;
+  if (!a || !b || a===b) return false;
+  const sameObject=related([], {question:text},[a,b]);
+  const shift=inquiry(prior)!==inquiry(note);
+  const milestone=shipped.test(prior.outcome) && !/尚未发布|未上线|未发布|发布失败|计划发布/.test(prior.outcome);
+  // Keep verification, adoption and repeated repairs together. A model's
+  // continuation flag alone must not bridge a new deliverable after release.
+  if (milestone && !sameObject && (shift || /新增|扩展|适配|移除|撤掉|开发|重构/.test(b) ||
+      note.topic && prior.topic && note.topic!==prior.topic && /修复|实现/.test(b) && note.relation!=='verify') &&
+      !/复测|回归|再试|还是不行|仍然失败/.test(text)) return true;
+  if (prior.state==='已答复' && note.state==='仅建议' && prior.topic!==note.topic && !sameObject) return true;
+  if (prior.kind==='咨询' && note.kind==='修复' && !sameObject && prior.topic!==note.topic &&
+      /移除|新增|删除|撤掉|重构/.test(b)) return true;
+  if (prior.kind==='修复' && /仍(?:无法|不能|未|不支持)/.test(prior.remaining) &&
+      note.kind==='咨询' && /怎么更新|如何更新|怎么安装|更新方式|安装方式/.test(text+b)) return true;
+  if (/(?:已安装|已实现|已部署|验证通过)/.test(prior.outcome) &&
+      /^(?:撤除|撤掉|取消|移除|废弃|下线)/.test(b) && !sameObject) return true;
+  if (last.numbers.length<5 || sameObject) return false;
+  return shift || (prior.topic!==note.topic && prior.kind!==note.kind &&
+    !['verify','adopt'].includes(note.relation));
+}
+
 // Rebuild a per-thread index from validated summaries and bounded turn
 // previews. A rollback or edit therefore cannot leave a persistent alias.
 export function groupIssues(turns,{notes,completed},grouping='standard') {
@@ -196,7 +223,8 @@ export function groupIssues(turns,{notes,completed},grouping='standard') {
           focusShift(completed[i-1],note,completed[i+1],text,goals[i+1]?.question);
         const infer=grouping!=='strict' && (accept || delivery || feedback || followStage.test(text) ||
           revision(prior,last.title,goals[i],note) || (local && sameTopic(prior,goals[i])));
-        if (!shifted && (note?.previous || infer || (grouping==='broad' && !last.base &&
+        const newPhase=!feedback && !ref && phaseBoundary(last,completed,note,text);
+        if (!shifted && !newPhase && (note?.previous || infer || (grouping==='broad' && !last.base &&
             related(prior,goals[i],[last.title,note?.question])))) issue=last;
       }
     }

@@ -2,7 +2,7 @@
 // examples, responses or a second copy of the timeline.
 import { entriesFor } from './summary.mjs';
 import { members, fingerprint, turnSignature } from './turn-data.mjs';
-import { topicHint, topicsFor, bindingKey } from './overview.mjs';
+import { topicHint, topicsFor, bindingKey, canonicalTopic } from './overview.mjs';
 import { unsafe, skipRecording } from './semantics.mjs';
 
 const topicId=name=>'T'+fingerprint(name.normalize('NFKC').replace(/\s/g,'').toLowerCase()).slice(0,12);
@@ -23,7 +23,7 @@ function approved(turns,index,grouping) {
 function catalogue(entries,limit=12) {
   const map=new Map();
   for (let i=entries.length-1;i>=0;i--) {
-    const e=entries[i], name=topicHint(e.question,e.topic);
+    const e=entries[i], name=canonicalTopic(e.question,e.topic);
     if (!name) continue;
     const id=topicId(name);
     if (map.size===limit && !map.has(id)) continue;
@@ -54,7 +54,7 @@ export function planDirectory(turns,index,now,grouping) {
   }
   if (!pending.length) return;
   const topics=topicsFor(entries);
-  const fragmented=topics.filter(g=>g.starts.length===1).length>=entries.length*0.65;
+  const fragmented=topics.length && topics.filter(g=>g.starts.length===1).length>=topics.length*0.65;
   if (pending.length<(fragmented ? 6 : 10) && !(index.directory?.more && pending.length)) return;
   const due=(index.directory?.at||0)+refreshAfter;
   if (index.directory && now<due) return {due};
@@ -64,7 +64,10 @@ export function planDirectory(turns,index,now,grouping) {
     const revisit=seen.filter(e=>singletons.has(e.start));
     selected.unshift(...revisit.slice(-Math.min(8,maxBatch-selected.length)));
   }
-  const rows=selected.map(e=>({issueId:e.start,title:e.question,...(e.topic && {topic:e.topic})}));
+  const rows=selected.map(e=>{
+    const topic=canonicalTopic(e.question,e.topic);
+    return {issueId:e.start,title:e.question,...(topic && {topic})};
+  });
   const payload={issues:rows,catalogue:catalogue(seen,20)};
   const keys=selected.map(e=>bindingKey(e,turns));
   const digest=fingerprint([keys,payload,grouping,index.directory?.at]);

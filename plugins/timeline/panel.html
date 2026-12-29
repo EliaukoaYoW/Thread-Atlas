@@ -1464,7 +1464,9 @@ function presentation(note) {
       const test=!tests && !/桌面端|客户端|移动端|窄屏/.test(part) && /通过|成功/.test(part) && /测试|验证|检查|CI|构建/i.test(part) && !part.replace(receipt,'');
       const delivery=!versions && /已/.test(part) && /安装|启用|部署|发布|更新/.test(part) && !part.replace(install,'');
       const stats=!/文件数|多少|修改范围|改动范围|代码量|行数|变更统计/.test(focus) && changes.test(part);
-      if (test || delivery || stats) details.push(phrase.trim().replace(/[，；;]$/,'。'));
+      const alignment=!tests && !/像素|对齐|偏移|精度|位置/.test(focus) &&
+        /^(?:实测|热更新|阅读位置|滚动|恢复|切换后|视口|面板|位置)*(?:偏移|误差)(?:为|是|约)?0(?:px|像素)$/i.test(part);
+      if (test || delivery || stats || alignment) details.push(phrase.trim().replace(/[，；;]$/,'。'));
       else result+=phrase;
     }
     return result.trim().replace(/[，；;]$/,'。');
@@ -1480,7 +1482,7 @@ function presentation(note) {
   }
   return {action,outcome,details:details.join(' '),brief};
 }
-function fields({kind,state,cause,action,rationale,attempt,evolution,outcome,remaining}) {
+function fields({kind,state,cause,action,rationale,attempt,evolution,outcome,remaining,caveat}) {
   const decision=(evolution || rationale) && action && !['仅建议','已中断','进行中','待跟进'].includes(state);
   return [
     ['原因',cause],
@@ -1489,7 +1491,7 @@ function fields({kind,state,cause,action,rationale,attempt,evolution,outcome,rem
     ['方案演进',evolution],
     ['尝试',!action && attempt],
     [state==='仅建议' ? '建议' : kind==='咨询' ? '回答' : evolution || rationale ? '结果' : '结论',outcome],
-    ['未决',remaining]
+    ['说明',caveat],['未决',remaining]
   ].filter(([,text])=>text);
 }
 function formatNote(note,markdown=false) {
@@ -1671,8 +1673,9 @@ function entry(note) {
   btn.append(heading);
   if (note.evolution || note.rationale) btn.classList.add('decision');
   const display=presentation(note);
-  const lines=fields({...note,...display});
+  const lines=fields({...note,...display,caveat:undefined});
   if (display.brief) lines.splice(lines.length-Number(!!note.remaining),0,['结果',display.brief,'briefResult']);
+  if (note.caveat) lines.push(['说明',note.caveat,'technical']);
   if (display.details) lines.push(['细节',display.details,'technical']);
   for (const [label,text,style] of lines) {
     const item = el('span','line '+(style || (label==='未决'?'unresolved':'')));
@@ -1762,7 +1765,7 @@ const topicBar=$('#topicBar'),clearTopic=$('#clearTopic');
 const topicNames=new Map();
 let topics=[],topic='',lastTopic='',allTopics=false,collapseChoice,collapseChanges=0;
 const briefVisible=()=>!brief.hidden && !filtering() && !main.classList.contains('compact');
-const pendingNote=n=>n.state==='待跟进' || Boolean(n.remaining);
+const pendingNote=n=>n.state==='待跟进' && !!n.remaining;
 const shortText=s=>s?.replace(/\s+/g,' ').trim() || '';
 function topicSummary(group) {
   const {notes,pending}=group,latest=notes.at(-1);
@@ -1816,14 +1819,21 @@ function drawFacts(group) {
   else if (group.pending?.outcome && (latest!==group.pending || latest.action))
     fact('未决',group.pending.outcome,group.pending);
 }
+function topicLayout(groups) {
+  if (groups.length<=3) return {primary:groups,other:[]};
+  const primary=groups.filter(g=>g.notes.length>1).sort((a,b)=>b.notes.length-a.notes.length).slice(0,10);
+  if (!primary.length) primary.push(...groups.slice(0,3));
+  return {primary,other:groups.filter(g=>!primary.includes(g))};
+}
 function drawTopics() {
   briefRows.replaceChildren();
-  moreTopics.hidden=topics.length<=3;
+  const {primary,other}=topicLayout(topics);
+  moreTopics.hidden=!other.length;
   moreTopics.setAttribute('aria-expanded',String(allTopics));
-  moreTopics.firstChild.textContent=allTopics?'收起主题':'展开全部 '+topics.length+' 个主题';
+  moreTopics.firstChild.textContent=allTopics?'收起其他讨论':'其他讨论（'+other.length+'）';
   if (briefBody.hidden || !topics.length) return;
   if (topics.length===1) return drawFacts(topics[0]);
-  for (const group of allTopics ? topics : topics.slice(0,3)) {
+  for (const group of allTopics ? primary.concat(other) : primary) {
     const button=el('button','briefRow topicRow');
     const status=group.pending?'待跟进':group.notes.every(n=>n.state==='已验证')?'已验证':'';
     button.classList.toggle('pending',!!group.pending);
@@ -1847,8 +1857,9 @@ function drawBrief() {
   const collapsed=collapseChoice ?? topics.length>8;
   briefToggle.setAttribute('aria-expanded',String(!collapsed));
   briefBody.hidden=collapsed;
-  const open=topics.filter(g=>g.pending).length;
-  $('#briefCount').textContent=topics.length+' 个主题'+(open?' · '+open+' 项待跟进':'');
+  const open=topics.reduce((sum,g)=>sum+g.notes.filter(pendingNote).length,0);
+  const {primary,other}=topicLayout(topics);
+  $('#briefCount').textContent=primary.length+(other.length?' 个主要话题':' 个主题')+(open?' · '+open+' 项待跟进':'');
   drawTopics();
 }
 function indexBrief(data,byStart) {
@@ -2149,7 +2160,7 @@ function render() {
     if (prNumber) return n.pr==='PR #'+prNumber;
     if (round !== null && !includesRound(n,round)) return false;
     if (!terms.length) return true;
-    const haystack = [n.question,n.topic,topicNames.get(n.start),n.pr,n.cause,n.action,n.rationale,n.attempt,n.evolution,n.outcome,n.remaining,n.kind,n.state].join(' ').toLowerCase();
+    const haystack = [n.question,n.topic,topicNames.get(n.start),n.pr,n.cause,n.action,n.rationale,n.attempt,n.evolution,n.outcome,n.remaining,n.caveat,n.kind,n.state].join(' ').toLowerCase();
     const missing=terms.filter(term=>!haystack.includes(term));
     if (!missing.length) return true;
     if (!n.history) return false;
