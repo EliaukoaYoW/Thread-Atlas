@@ -1,8 +1,8 @@
-## What's new in v0.31.4
+## What's new in v0.31.5
 
-- **Quieter settings.** The Mac helper runs in the background without a status row when it is working. The timeline footer no longer includes a navigation management menu or a list of trusted servers.
-- **Consistent guidance.** Local Mac chats and remote Linux chats now show the same instructions for jumping to a turn. In narrow panels, the instructions wrap between phrases.
-- **Trust is preserved.** A changed server key or revoked trust still requires confirmation. If you previously disconnected, you can reconnect in remote timeline settings. The privacy guide explains how to disable the Mac helper.
+- **Clearer update errors on Mac.** If an update is missing the installed navigation helper, the updater keeps the current version and explains why it stopped.
+- **Reliable settings controls.** While saving, pairing, checking for updates, or installing an update, the dialog blocks conflicting actions and accidental dismissal. You can close it again if the operation fails.
+- **Reopen the timeline tab once after updating.** This release removes the obsolete version label from the panel startup script. An already open tab may still show the previous layout or a reload warning. Close just the timeline tab and open it again.
 - Use `thread-atlas.zip` for installation. The smaller `thread-atlas-linux-update.zip` is for the Linux in-panel updater only.
 
 For installer-managed versions from v0.29.0 onward, open timeline settings in a chat on the target host, choose **检查更新**, and confirm the upgrade. For older versions, run the installer on that host.
@@ -26,11 +26,11 @@ For manual installation on macOS, download **thread-atlas.zip** under Assets. Ch
 
 New installations use your ChatGPT allowance to summarize selected conversation excerpts. For local summaries only, use `sh Install.command --local-only`.
 
-## v0.31.4 更新内容
+## v0.31.5 更新内容
 
-- **精简设置**。Mac 定位助手正常运行时不再显示状态栏。移除「关于时间线」中的「管理定位」入口及已信任服务器列表。
-- **统一定位说明**。Mac 本地会话与 Linux 远程会话使用相同的跳转说明。窄面板按短句换行，避免拆开「主对话」等词语。
-- **保留已有信任记录**。服务器密钥变更或信任已撤销时仍需核对身份。此前手动断开的用户可在远程时间线设置中重新连接。停用 Mac 助手的方法见隐私说明。
+- **修复 Mac 更新校验**。如果更新包缺少本机已安装的定位助手，插件会保留当前版本并说明原因。
+- **避免设置弹窗被误关**。保存、配对、检查更新或安装期间，暂时禁用冲突操作，防止按 Esc、点击遮罩或关闭按钮中断操作。操作失败后可正常关闭或重试。
+- **更新后请重新打开一次时间线标签**。本次删除了面板启动脚本中已废弃的版本提示。旧标签可能仍显示原界面或提示新版暂未加载，关闭右侧时间线标签再打开即可。
 - 手动安装使用 `thread-atlas.zip`。较小的 `thread-atlas-linux-update.zip` 仅供 Linux 面板内更新使用。
 
 通过安装包安装的 v0.29.0 及以上版本，可在对应环境的时间线设置中点 **检查更新** 并确认升级。更早版本请在运行插件的设备上使用安装包升级。

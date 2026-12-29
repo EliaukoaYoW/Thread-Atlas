@@ -393,7 +393,7 @@
   #defaultSettings{margin-right:auto;color:var(--sub);padding-inline:0}
   #defaultSettings:hover{text-decoration:underline;background:none}
   #saveSettings{color:var(--paper);background:var(--ink);padding-inline:16px}
-  #saveSettings:disabled{opacity:.4;cursor:default}
+  #reviewDialog button:disabled:not([aria-busy=true]){opacity:.4;cursor:default}
 </style>
 <!-- Icons adapted from @openai/apps-sdk-ui 0.2.2, MIT
 Copyright 2025 OpenAI
@@ -654,6 +654,7 @@ let hintDismissed=false,manualFill=false,reviewActive=false;
 const reviewPaused=resume?.reviewPaused===true;
 const reviewDialog=$('#reviewDialog'), form=$('#reviewForm'), controlsBox=$('#preferenceFields');
 const gear=$('#reviewSettings'), saveSettings=$('#saveSettings'), resetSettings=$('#defaultSettings');
+const closeSettings=$('#closeSettings'), cancelSettings=$('#cancelSettings');
 const scope=$('#settingsScope'), settingsError=$('#settingsError');
 const modelEnabled=$('#modelEnabled');
 const titleAccess=$('#titleAccess');
@@ -669,7 +670,9 @@ function describeMode() {
 }
 modelEnabled.onchange=describeMode;
 // This cache belongs only to the current panel and its thread.
-let options,cachedOptions,opening=0,saving=false,edited=false;
+let options,cachedOptions,opening=0,edited=false;
+let dialogTask='',backdropPress=false;
+const dialogLocked=()=>dialogTask!=='';
 function reviewRunning(running) {
   gear.classList.toggle('running',running);
   gear.title=running ? '后台摘要整理中…' : '时间线设置';
@@ -718,9 +721,8 @@ function drawSettings(values) {
 const settingsCall=settings=>tool('timeline_refresh',{settings,panelBuild:currentBuild()});
 const assistantInfo=$('#assistantInfo'),assistantBody=$('#assistantBody'),assistantMessage=$('#assistantMessage');
 const assistantCall=(action,params={})=>tool('timeline_refresh',{assistant:{action,...params},panelBuild:currentBuild()});
-let pairingBusy=false,assistantTimer,verifyIdentity=false;
+let assistantTimer,verifyIdentity=false;
 function assistantView(info) {
-  if (pairingBusy) return;
   clearTimeout(assistantTimer);
   const onMac=/Mac/i.test(navigator.platform);
   const mac=onMac && info?.platform==='darwin';
@@ -825,13 +827,14 @@ function confirmHost(packet) {
   });
 }
 async function changeAssistant(action) {
-  if (pairingBusy || saving || installing || checking) return;
-  pairingBusy=true;
+  if (dialogLocked()) return;
+  // A quiet status poll can be dismissed or superseded by a user action.
+  const passive=action==='status';
+  const ticket=passive ? opening : ++opening;
+  if (!passive) setDialogTask('pair');
   clearTimeout(assistantTimer);
   const current=()=>reviewDialog.open && !signal.aborted && ticket===opening;
-  const ticket=opening;
-  assistantBody.inert=true;
-  assistantMessage.textContent=action==='status'?'':'正在处理…';
+  assistantMessage.textContent=passive?'':'正在处理…';
   let info;
   try {
     info=await assistantCall(action);
@@ -853,14 +856,13 @@ async function changeAssistant(action) {
     }
   } catch (e) {if (current()) assistantMessage.textContent=e.message || '请重新打开设置。';}
   finally {
-    pairingBusy=false;
-    assistantBody.inert=false;
+    if (!passive) setDialogTask('');
     if (current() && info) assistantView(info);
   }
 }
-reviewDialog.addEventListener('close',()=>clearTimeout(assistantTimer),{signal});
+reviewDialog.addEventListener('close',()=>{backdropPress=false;clearTimeout(assistantTimer);},{signal});
 const versionAction=$('#versionAction'),versionStatus=$('#versionStatus');
-let checking=false,installing=false,offer=null;
+let offer=null;
 function versionLabel(info) {
   $('#versionLabel').textContent='对话时间线 v'+(info?.current || currentVersion());
   const platform=({darwin:'macOS',linux:'Linux',win32:'Windows'})[info?.platform] || '当前环境';
@@ -870,22 +872,31 @@ function updateNotice(text='',state='') {
   versionStatus.className=state;
   versionStatus.textContent=text;
 }
-function updateAction() {
+function setDialogTask(task) {
+  const freeze=task==='save' || task==='install';
+  if (freeze || dialogTask==='save' || dialogTask==='install') {
+    for (const control of form.elements) control.disabled=freeze;
+    if (!freeze) describeMode();
+  }
+  dialogTask=task;
+  backdropPress=false;
+  const locked=dialogLocked(),installing=task==='install',checking=task==='check';
+  closeSettings.disabled=cancelSettings.disabled=versionAction.disabled=locked;
+  saveSettings.disabled=locked || !options;
+  resetSettings.disabled=freeze || !options;
+  assistantBody.inert=locked;
   versionAction.classList.toggle('install',!!offer);
   versionAction.textContent=installing?'更新中…':checking?'检查中…':offer?'更新至 v'+offer.latest:'检查更新';
   versionAction.title=offer?'下载并校验发行包，仅更新当前环境':'从 GitHub 检查 Thread Atlas 正式版';
-  versionAction.disabled=checking || installing || saving;
   if (checking || installing) versionAction.setAttribute('aria-busy','true');
   else versionAction.removeAttribute('aria-busy');
 }
 versionAction.onclick=async event=>{
-  if (pairingBusy || checking || saving || installing || (offer && event.detail>1)) return;
+  if (dialogLocked() || (offer && event.detail>1)) return;
   if (offer && edited) return updateNotice('请先保存或取消本次设置更改，再更新插件。');
   const ticket=++opening;
-  installing=!!offer;
-  checking=!installing;
-  if (installing) for (const control of form.elements) control.disabled=true;
-  updateAction();
+  const installing=!!offer;
+  setDialogTask(installing?'install':'check');
   updateNotice(installing?'正在校验并安装，保留现有摘要和设置。':'');
   let applied=false;
   try {
@@ -917,13 +928,8 @@ versionAction.onclick=async event=>{
       updateNotice(error.message || '检查失败，请稍后重试。','error');
     }
   } finally {
-    if (installing) {
-      for (const control of form.elements) control.disabled=false;
-      describeMode();
-    }
-    checking=installing=false;
     if (applied) offer=null;
-    updateAction();
+    setDialogTask('');
     if (applied && !signal.aborted) refresh(true);
   }
 };
@@ -954,7 +960,7 @@ document.addEventListener('pointerdown',e=>{
 },{signal});
 gear.onclick=()=>openSettings();
 async function openSettings(verify=false) {
-  if (reviewDialog.open || saving || installing || gear.hasAttribute('aria-busy')) return;
+  if (reviewDialog.open || dialogLocked() || gear.hasAttribute('aria-busy')) return;
   verifyIdentity=verify;
   const showDialog=()=>{
     reviewDialog.showModal();
@@ -963,11 +969,12 @@ async function openSettings(verify=false) {
   };
   $('#modelNotice').hidden=true;
   const ticket=++opening, cached=cachedOptions;
+  options=cached;
   assistantMessage.textContent='';
   offer=null;
   versionLabel(cached?.release);
   updateNotice();
-  updateAction();
+  setDialogTask('');
   settingsError.hidden=true;
   edited=false;
   // Don't open a short loading dialog. On the first read the gear stays
@@ -1002,28 +1009,30 @@ async function openSettings(verify=false) {
 }
 form.oninput=()=>{edited=true;};
 resetSettings.onclick=()=>{edited=true;drawSettings(options.defaults);};
-$('#closeSettings').onclick=$('#cancelSettings').onclick=()=>reviewDialog.close();
-reviewDialog.oncancel=e=>{if (saving || installing) e.preventDefault();};
+function dismissSettings() {
+  if (reviewDialog.open && !dialogLocked()) reviewDialog.close();
+}
+closeSettings.onclick=cancelSettings.onclick=dismissSettings;
+reviewDialog.oncancel=e=>{if (dialogLocked()) e.preventDefault();};
 // A click on the border or a drag that began inside the form isn't a dismissal.
 function outsideDialog(e) {
   if (e.target!==reviewDialog) return false;
   const r=reviewDialog.getBoundingClientRect();
   return e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom;
 }
-let backdropPress=false;
-reviewDialog.onpointerdown=e=>{backdropPress=!saving && outsideDialog(e);};
+reviewDialog.onpointerdown=e=>{backdropPress=!dialogLocked() && outsideDialog(e);};
+reviewDialog.onpointercancel=()=>{backdropPress=false;};
 reviewDialog.onclick=e=>{
-  if (backdropPress && !saving && !installing && outsideDialog(e)) reviewDialog.close();
+  if (backdropPress && outsideDialog(e)) dismissSettings();
   backdropPress=false;
 };
 form.onsubmit=async e=>{
   e.preventDefault();
-  if (pairingBusy || saving || installing || saveSettings.disabled) return;
+  if (dialogLocked() || saveSettings.disabled) return;
   const values=Object.fromEntries(new FormData(form));
   ++opening;
-  saving=true;
+  setDialogTask('save');
   settingsError.hidden=true;
-  for (const control of form.elements) control.disabled=true;
   saveSettings.textContent='保存中';
   try {
     const switching=modelEnabled.checked!==options.enabled;
@@ -1042,11 +1051,8 @@ form.onsubmit=async e=>{
     if (switching || changedAccess || values.grouping!==options.values.grouping) refresh(false,true);
   } catch(error) { settingsFailure(error); }
   finally {
-    for (const control of form.elements) control.disabled=false;
-    describeMode();
     saveSettings.textContent='保存';
-    saving=false;
-    updateAction();
+    setDialogTask('');
   }
 };
 function updateHint() {
@@ -2488,7 +2494,7 @@ function stopLoading() {
   refreshStatus.textContent = '';
 }
 async function refresh(manual=false,regroup=false,probe=false) {
-  if (document.hidden || suspended || signal.aborted || installing || (!manual && !regroup && loading)) return;
+  if (document.hidden || suspended || signal.aborted || dialogTask==='install' || (!manual && !regroup && loading)) return;
   if (sleeping) schedulePoll();
   // Only reads and teardown advance generation. A manual read supersedes
   // an outstanding poll, including a slow initial verification.
@@ -2717,12 +2723,6 @@ if (preview) {
   let view=document.getElementById('timeline-view');
   let icons=document.getElementById('timeline-icons'),main=document.querySelector('main');
   let markup=icons.outerHTML+main.outerHTML;
-  function release() {
-    const line=main.querySelector('#release');
-    if (!line || root.dataset.build==='dev') return;
-    line.hidden=false;
-    line.textContent='面板版本 v'+root.dataset.build.split('-')[0]+' · 刷新时自动检查本地更新';
-  }
   function start(script,resume) {
     const life=new AbortController();
     const stop=()=>life.abort();
@@ -2748,7 +2748,6 @@ if (preview) {
     if (!changed && nextMarkup===markup) {
       style.textContent=css.textContent;
       root.dataset.build=build;
-      release();
       return false;
     }
     // Stage the new factory before detaching anything. A host blocking
@@ -2791,11 +2790,9 @@ if (preview) {
     main=nextMain;
     icons=nextIcons;
     markup=nextMarkup;
-    release();
     return true;
   }
   let stopCurrent=start(view);
-  release();
 })();
 </script>
 </html>

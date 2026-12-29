@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { isDeepStrictEqual, promisify } from 'node:util';
-import { mkdir, mkdtemp, readFile, writeFile, realpath, rename, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, writeFile, realpath, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { findCodex } from './codex-cli.mjs';
 import { managed, compareVersions } from './updates.mjs';
@@ -15,7 +15,7 @@ function fail(message) {
 
 // Read individual regular files from the verified archive. Never extract an
 // archive path directly, invoke a bundled installer or change the MCP command.
-export async function stagePlugin(work,zip,next,source) {
+export async function stagePlugin(work,zip,next,source,platform=process.platform) {
   const folder=join(work,'next');
   await mkdir(join(folder,'assets'),{recursive:true,mode:0o700});
   await writeFile(join(work,'release.zip'),zip,{flag:'wx',mode:0o600});
@@ -39,7 +39,7 @@ export async function stagePlugin(work,zip,next,source) {
   // Never accept a partial pair, or strip a Mac installation of its helper.
   const arches=['arm64','x64'];
   const hasNative=files=>arches.some(arch=>files.includes('navigator-'+arch+'.mjs'));
-  if (hasNative(list) || (process.platform!=='linux' && hasNative(await readdir(source)))) {
+  if (hasNative(list) || (platform!=='linux' && hasNative(await readdir(source)))) {
     try {for (const arch of arches) await packagedHelper(folder,arch);}
     catch {fail('新版定位助手缺失或不兼容，已保留当前版本。');}
   }
