@@ -344,7 +344,7 @@ async function call({ name, arguments: args = {}, _meta },view) {
 }
 
 const navigationMode=async id=>searchOnly && (await canNavigate(id) ? 'navigator' : 'search');
-const viewRevision=(turns,source,prefs,navigation)=>fingerprint(['groups-v16',revisionOf(turns),source,prefs.grouping,
+const viewRevision=(turns,source,prefs,navigation)=>fingerprint(['groups-v17',revisionOf(turns),source,prefs.grouping,
   ...(navigation ? [navigation] : [])]);
 
 async function timeline(id,turns,args,{auto,compatible,slot,busy,force}) {

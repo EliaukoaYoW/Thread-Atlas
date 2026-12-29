@@ -21,7 +21,7 @@ const {entriesFor}=await import('../plugins/timeline/summary.mjs');
 const {Transcript}=await import('../plugins/timeline/transcript.mjs');
 const {revisionOf}=await import('../plugins/timeline/turn-data.mjs');
 
-const when=Date.now(),empty={automatic:[],saved:[],filled:[]};
+const when=Date.now(),empty={automatic:[],saved:[],filled:[],titleAccess:true,autoTopics:true};
 const turn=(question,answer)=>({question,answer,aborted:false,pending:false,completedAt:when});
 const old=turn('修一下客户导出报表的乱码。','根因是编码误判。已改为写入 UTF-8 BOM。桌面端测试通过。移动端尚未测试。');
 const rerun=turn('再测一下移动端。','移动端复测通过，文件没有乱码。');

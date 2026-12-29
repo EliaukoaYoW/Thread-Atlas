@@ -7,7 +7,14 @@ import { titleIssue } from './title.mjs';
 
 const pathFor = id => join(data,id+'.backfill.json');
 export const accessPath=id=>join(data,id+'.topic-access.json');
-export const titleAccess=async id=>(await loadData(accessPath(id),null).catch(()=>null))?.allowed===true;
+// Absence selects the automatic policy. An explicit refusal or an unreadable
+// preference must never turn into permission on upgrade.
+async function topicPolicy(id) {
+  const saved=await loadData(accessPath(id),undefined).catch(()=>null);
+  if (saved===undefined) return {titleAccess:true,autoTopics:true};
+  return {titleAccess:saved?.allowed===true};
+}
+export const titleAccess=async id=>(await topicPolicy(id)).titleAccess;
 export const directoryPath = id => join(data,id+'.topics.json');
 export const notesPath = id => join(data,id+'.json');
 export const getNotes = id => loadData(notesPath(id),[]);
@@ -15,12 +22,12 @@ export const getNotes = id => loadData(notesPath(id),[]);
 export async function sources(id) {
   const [saved,automatic,filled,directory,access] = await Promise.all([
     getNotes(id),recordsFor(id),loadData(pathFor(id),[]),
-    loadData(directoryPath(id),null).catch(()=>null),titleAccess(id)
+    loadData(directoryPath(id),null).catch(()=>null),topicPolicy(id)
   ]);
-  return {saved,automatic,filled,...(access && {titleAccess:true}),...(Number.isFinite(directory?.at) && directory.bindings && {directory})};
+  return {saved,automatic,filled,...access,...(Number.isFinite(directory?.at) && directory.bindings && {directory})};
 }
 
-export function coverage(turns,{saved,automatic,filled,directory,titleAccess}) {
+export function coverage(turns,{saved,automatic,filled,directory,titleAccess,autoTopics}) {
   const index = indexNotes(turns,saved,automatic,filled);
   const missing = [];
   for (const [i,t] of turns.entries()) {
@@ -28,7 +35,7 @@ export function coverage(turns,{saved,automatic,filled,directory,titleAccess}) {
     if (t.index?.sensitive || skipRecording(t.question) || unsafe.test(t.question) || unsafe.test(t.answer)) continue;
     missing.push(i+1);
   }
-  return {...index,missing,...(titleAccess===true && {titleAccess}),...(directory && {directory})};
+  return {...index,missing,...(titleAccess===true && {titleAccess,autoTopics:autoTopics===true}),...(directory && {directory})};
 }
 
 export const pageSize = 6;

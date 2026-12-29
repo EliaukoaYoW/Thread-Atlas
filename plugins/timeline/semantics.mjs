@@ -55,15 +55,29 @@ export const unresolved = s => failed.test(s) || openIssue.test(s);
 
 // A boundary is relative to the user's goal. Keep limitations visible without
 // turning setup instructions or future work into outstanding defects.
-const ship=/发布|发(?:正式|测试|新)?版|发行|上线|部署|上架|(?<!#)\brelease\b(?!\s*\()/i;
+const ship=/发布|(?<!开)发(?:正式|测试|新)?版|发行|上线|部署|上架|(?<!#)\brelease\b(?!\s*\()/i;
 const verifyGoal=/实测|复测|真机|验收|验证|测试|核实|核对/;
 const defect=/未解决|未修复|未修好|待修复|待解决|仍(?:然)?(?:无法|不能|失败|报错|崩溃|会卡|有缺陷|未恢复|不行|会丢|会闪退)|被阻塞|未达标|待排查|未通过|尚未完成|尚未实施|目标未|待评审|等待评审|changes requested|blocked|still fails/i;
 const evidencePass=/实测.{0,25}(?:正常|成功|准确|可行)|复测.{0,15}正常|(?:校验|验证|跳转|定位|回归).{0,16}(?:成功|通过)|恢复正常|符合预期|verified successfully/i;
 const segments=s=>(s||'').split(/(?<=[。！？；;])|\n/u).map(x=>x.trim()).filter(Boolean);
 export function verifiedEvidence(text) {
   const narrative=text.replace(/(?:\x60{3}|~{3})[\s\S]*?(?:\x60{3}|~{3}|$)|\[代码或日志\][\s\S]*?(?:\[\/代码或日志\]|$)|^\s*>.*$/gm,'');
+  // Recognize an explicit pass total only in a named test-results table.
+  if (!failed.test(narrative) && /(?:验证|测试|回归)结果/.test(narrative) &&
+      /^\|\s*[^|\n]{0,20}(?:测试|用例|回归)\s*\|\s*([1-9]\d*)\s*\/\s*\1\s*\|\s*$/m.test(narrative) &&
+      !/假设|示例|举例|例如|尚未测试|未验证|预计通过/.test(narrative)) return true;
   return segments(narrative).some(s=>!/假设|示例|举例|比如|例如|未通过|未能|不符合|未恢复|未验证/.test(s) &&
     (passed(s) || (evidencePass.test(s) && !conjecture(s) && !/没有|尚未|失败/.test(s))));
+}
+// Scope delivery intent to this request. A deferred release and a local
+// development build are not promises to ship. A separate positive request wins.
+function requestsDelivery(goal) {
+  return goal.replace(/\x60[^\x60]*\x60/g,'').split(/[，,。；;！\n]/u).some(part=>{
+    if (!ship.test(part)) return false;
+    if (/^(?:等|以后|后续|下次|稍后|将来|回头|之后).*(?:再|一起)|等.{1,20}(?:再|一起)(?:发|上|部署)/.test(part.trim())) return false;
+    const positive=part.replace(/(?:暂不|暂时不|不必|无需|不要|尚未|先不|不要求|不用|未要求|不需要|不)(?:再|进行|正式|立即|先|急着|对外|公开|单独|这次|现在|直接|去|\s)*(?:发布|上线|发(?:正式|测试|新)?版|部署|上架)/g,'');
+    return ship.test(positive);
+  });
 }
 function blocking(text,goal,explicit) {
   const s=text.replace(/\s/g,'');
@@ -74,7 +88,7 @@ function blocking(text,goal,explicit) {
       !/仍|尚未|未完成|不能|无法|未通过|未解决|未修复/.test(s)) return false;
   if (defect.test(s) || /(?:构建|测试|回归|检查|验证|验收|部署|发布|运行)失败|缺陷仍在|核心.{0,12}未完成|(?:评审|审查|review|发现).{0,24}(?:失败|缺陷|报错|误拦截)|仍.{0,4}(?:卡住|闪退|超时|报错)|未能完成/i.test(s))
     return !/^(?:之前|此前|原先|曾经)|(?:随后|现已|已重新|重试后).{0,15}(?:通过|成功|修复)/.test(s);
-  const requestedShip=ship.test(goal.replace(/\x60[^\x60]*\x60|(?:暂不|不必|无需|不要|尚未|先不|不要求).{0,5}(?:发布|上线|发版|部署)/g,''));
+  const requestedShip=requestsDelivery(goal);
   if (ship.test(s) && /尚未|未(?:正式|公开|发|部|上)|未包含|待发|还没/.test(s))
     return requestedShip && !/许可证|后续版本/.test(s);
   if (/尚未安装|未能安装/.test(s))
@@ -86,6 +100,10 @@ function blocking(text,goal,explicit) {
     return !!(platform && goal.split(/[，。？！；\n]/).some(part=>part.toLowerCase().includes(platform.toLowerCase()) &&
       /修复|适配|支持|实现|解决/.test(part) && !/无需|不用|不必|不要求|暂不/.test(part)));
   }
+  // Extra sampling is a caveat. Don't suppress pending acceptance checks
+  // for the real environment or an explicitly requested live sample.
+  if (/(?:尚缺|缺少|未做|未进行|尚未|未覆盖)(?:额外的?)?(?:真实|线上).{0,10}(?:抽测|抽样)/.test(s))
+    return /真实模型|线上模型|抽测|抽样|实测|验收|必要验证/.test(goal) || /必要|必需|待验证|待验收/.test(s);
   if (/(?:尚未|未|待)(?:测试|验证|复测|实测|验收|回归)|未通过验收|未覆盖/.test(s)) {
     if (/长期|持续观察|未来|逐轮调用|额外|后续|长期表现/.test(s) && !/长期|持续观察/.test(goal)) return false;
     if (verifyGoal.test(goal) || /验收|必要|核心|移动端|桌面端|真机|生产环境/.test(s)) return true;
@@ -104,7 +122,7 @@ export function resolveStatus(note,{question='',answer='',evidence='',stored=fal
   const n={...note}, consultation=n.kind==='咨询' && !n.action && !n.attempt && !!n.outcome;
   const issues=[],limits=segments(n.caveat);
   const advice=n.state==='仅建议';
-  const remaining=segments(n.remaining).flatMap(s=>s.split(/(?<=未(?:公开|正式)?发布|未发版)[，,]/u));
+  const remaining=segments(n.remaining).flatMap(s=>s.split(/(?<=未(?:公开|正式)?发布(?:新版本?|正式版)?|未发版)[，,]/u));
   for (const s of remaining) {
     if (!advice && !consultation && blocking(s,question,true)) issues.push(s);
     else if (!n.outcome?.includes(s) && !/^(无|暂无|无未决项)[。.]?$/.test(s)) limits.push(s);
@@ -160,6 +178,8 @@ const version = /(?:已|刚|刚刚)?(?:更新|升级|发布|安装|部署|构建
 // Score specificity within one attempt. A test count or a release can still
 // be a result, but neither supplies a reproducible method by itself.
 export function methodScore(s, explicit = false) {
+  // A quoted punctuation-only control is not an interrogative sentence.
+  s=s?.replace(/[「“][？?][」”]/g,'问号');
   if (!s || conjecture(s) || failed.test(s) || causeLine.test(s)) return 0;
   if (/^(?:已(?:经)?)?(?:完成了?|做了?|进行了?|实施了?|处理了?|修复了?|修正了?|修改了?|调整了?|更新了?)(?:该|这个|相关|对应|部分|以上|全部)?(?:工作|变更|改动|任务|需求|代码|文件|配置|功能|问题|故障|缺陷|修复|bug)(?:了)?[。.!！]?$/i.test(s)) return 0;
   if (!explicit && !execution.test(s) && /(?:可以|能够|可用于|有助于|就能|通常会)(?:减少|提高|避免|解决|防止|降低|实现|支持|防范|保证|确保)/.test(s)) return 0;

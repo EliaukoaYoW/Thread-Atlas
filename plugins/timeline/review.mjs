@@ -1,4 +1,4 @@
-import { confirmedChange, recoveredReason, supportedReason } from './decision.mjs';
+import { confirmedChange, explicitChange, recoveredReason, supportedReason } from './decision.mjs';
 import { adoption, remedy } from './continuity.mjs';
 import { priorCatalogue, resolveReference } from './directory.mjs';
 import { headline, titleIssue } from './title.mjs';
@@ -78,7 +78,13 @@ function extract(t,{question:qMax,answer:aMax}) {
   const q=strip(historyQuestion(full));
   const a=strip(full.answer);
   const tail=Math.floor(qMax/3);
-  const question=q.length<=qMax ? q : clip(q,qMax-tail)+q.slice(-tail);
+  let question=q;
+  if (q.length>qMax) {
+    const middle=q.slice(qMax-tail,-tail);
+    const why=middle.match(/[（(](?:保持|保留|避免|防止|确保)[^()（）\n。]{4,36}[）)]/)?.[0];
+    const context=why && !/假如|如果|比如|例如|假设|建议|^[ \t]*>/m.test(q) ? '\n'+why+'\n…' : '';
+    question=clip(q,qMax-tail-context.length)+context+q.slice(-tail);
+  }
   if (a.length<=aMax) return {question,answer:a};
   const edge=Math.floor(aMax*0.27), snippet=Math.floor((aMax-edge*2-18)/facts.length);
   const seen=new Set(), snippets=[];
@@ -189,6 +195,10 @@ export function checkReviewNote(r,note,evidenceRows=[r]) {
     if (change) n.evolution=change;
     else delete n.evolution;
   }
+  if (!n.evolution && n.state!=='仅建议' && n.kind!=='咨询' && ['adopt','revise'].includes(n.relation)) {
+    const change=explicitChange(n.action,r.answer,r.question);
+    if (change) n.evolution=change;
+  }
   if (n.round!==r.round || typeof evidence!=='string' || compact(evidence).length<3 || evidence.length>90 ||
       !compact(r.answer).includes(compact(evidence)) || typeof n.outcome!=='string' || typeof n.action!=='string' ||
       (!n.outcome.trim() && !n.remaining?.trim()) || (n.action && compact(n.action)===compact(n.outcome)) ||
@@ -208,7 +218,7 @@ export function checkReviewNote(r,note,evidenceRows=[r]) {
   if (checked.rationale && !evidenceRows.some(row=>supportedReason(checked.action,checked.rationale,row.answer,row.question))) delete checked.rationale;
   if (!checked.rationale && checked.action && checked.state!=='仅建议') {
     const reason=evidenceRows.map(row=>recoveredReason(checked.action,row.answer,row.question)).findLast(Boolean);
-    if (reason && (!n.rationale || n.rationale.includes(reason))) checked.rationale=reason;
+    if (reason && (!n.rationale || n.rationale.includes(reason) || ['adopt','revise'].includes(n.relation))) checked.rationale=reason;
   }
   return checked;
 }

@@ -1,10 +1,10 @@
-import { choiceParts, comparedChange, recoveredReason, supportedReason } from './decision.mjs';
+import { choiceParts, comparedChange, explicitChange, recoveredReason, supportedReason } from './decision.mjs';
 import { bindingKey, topicHint } from './overview.mjs';
 import { adoption, contextualTopic } from './continuity.mjs';
 import { groupIssues, plain, subject } from './lifecycle.mjs';
-import { imageOnly, revisionOf, rangeSignature, turnSignature, requestSignature, selectedTurns, members } from './turn-data.mjs';
+import { fullTurn, imageOnly, revisionOf, rangeSignature, turnSignature, requestSignature, selectedTurns, members } from './turn-data.mjs';
 export { fingerprint, turnSignature } from './turn-data.mjs';
-import { focusNote, headline, titleIssue } from './title.mjs';
+import { focusNote, headline, inspectionTitle, titleIssue } from './title.mjs';
 
 import { classify, confirmedCause, failed, openIssue, unresolved, passed, conjecture, suggestion, resolveStatus,
   measurements, finding, methodScore, reporting, unsafe } from './semantics.mjs';
@@ -23,8 +23,8 @@ function evidence(s) {
     return !example && !/^(?:#{1,6}\s|>|:codex-annotation\{)/.test(row);
   }).join('\n');
 }
-const parts = s => plain(evidence(s)).split(/\n+|(?<=[。！？!?])|(?<=\.)\s+/u)
-  .filter(x => x.trim().length > 2 && !x.startsWith('|')).map(x => x.trim());
+const parts = s => plain(evidence(s)).split(/\n+|(?<=[。！？!?])(?![”’」』）)\]】])|(?<=\.)\s+/u)
+  .map(x=>x.trim()).filter(x=>x.length>2 && !/^[|”’」』）)\]】]/.test(x));
 // Separate a concrete change from adjacent test or delivery clauses without
 // splitting the steps of a method (e.g. "记录条目，随后恢复偏移").
 function clauses(text) {
@@ -69,7 +69,7 @@ function localChange(t) {
   }
   return '';
 }
-const pause = /先不(?:做|用|改|实施|执行|处理|采用)|暂(?:不|缓)|搁置|先等等|先别做|先放一放|暂时不/;
+const pause = /先不(?:做|用|改|实施|执行|处理|采用)|暂(?:不|缓)(?!发(?:布|版)|上线|部署|热更新)|搁置|先等等|先别做|先放一放|暂时不/;
 const explicitMethod = /^(?:修复方案|实际采用的?方案|已采用方案|最终方案|实际改动|修复方式|修复方法|实现方式|采用方法|最终选择|解决方案|方案|方法)[：:]\s*/;
 const followEvidence = /^(?:再测|继续验证|复测|测试|结果|验证|回归|现在呢|还会|再检查)/;
 const trimLabel = s => s.replace(/^(?:结论|结果|验证结果|验证|剩余事项|未决|待办)[：:]\s*/,'');
@@ -81,7 +81,16 @@ function decisionFor(t,action,title='') {
   if (!action || t.index?.sensitive || unsafe.test(t.answer) || unsafe.test(t.question)) return {};
   const removal=/移除|撤掉|撤除|回滚|弃用|放弃|取消/;
   const method=removal.test(action) && removal.test(title) ? action+' '+title : action;
-  const rationale=recoveredReason(method,t.answer,t.question);
+  let rationale=recoveredReason(method,t.answer,t.question);
+  // A restore may be justified in the middle of a long request. Look up
+  // only that bounded prompt, without loading large attachment records.
+  if (!rationale && /恢复|还原/.test(action) && t.question.includes('\n…\n') &&
+      t.index?.bytes<=64*1024 && typeof t.index.load==='function') {
+    try {
+      const request=fullTurn(t).question;
+      if (!unsafe.test(request)) rationale=recoveredReason(method,t.answer,request);
+    } catch { /* The session may have changed since indexing. */ }
+  }
   let evolution=(revoked.test(t.answer) && localChange(t)) || comparedChange(t.answer,method);
   if (!evolution && rationale) {
     const change=parts(t.answer).find(s=>/^已(?:移除|撤掉|撤销|放弃|回滚)[^，。]{2,22}[，。]/.test(s));
@@ -99,6 +108,12 @@ const history = /聊天记录|对话记录|原始对话|原始问答|原文|历�
 // A measured total and an independent yes/no answer can address different
 // halves of the same question. Never sum rows or infer a negative from silence.
 function directFacts(t) {
+  if (!t.pending && !t.aborted && inspectionTitle(t.question) &&
+      /只读|仅(?:做|作|进行|检查)|未修改|不改动|未改动/.test(t.answer)) {
+    const finding=parts(t.answer).find(s=>/^(?:我的)?(?:判断|发现|结论|检查结果|扫描结果)(?:是|为|如下|[：:，])/.test(s));
+    if (finding) return {question:headline([t]),kind:'排查',state:'已答复',action:'',
+      outcome:clip(finding.replace(/^(?:我的)?(?:判断|发现|结论|检查结果|扫描结果)(?:是|为|如下)?[：:， ]*/,''),165)};
+  }
   if (t.pending || t.aborted || !t.answer ||
       !/多大|多少|占用|有多|大小|是否|会不会|[?？]/.test(t.question) ||
       /帮我(?:优化|删除|清理|实现)|修复|开发|怎么减少/.test(t.question)) return;
@@ -194,7 +209,8 @@ function summarize(group) {
         continue;
       }
       const step = text.replace(explicitMethod,'');
-      const score = methodScore(step, explicitMethod.test(text));
+      const control=/^(?:现在|目前|现已支持)(?:点击|按下|打开).{1,28}(?:会|即可|可直接)/.test(step);
+      const score = methodScore(step,control || explicitMethod.test(text));
       if (score) {
         if (revoked.test(issue) && /^(?:最终|已)?(?:采用|改用|改为|换成|切换|回退到)/.test(step)) issue='';
         if (failedAttempt && score >= 4) {
@@ -321,6 +337,9 @@ function modelView(note, group, previous) {
   const choice=choiceParts(action);
   if (choice && group.some(t=>supportedReason(choice.method,choice.reason,t.answer,t.question))) action=choice.method;
   const recovered=group.length===1 && (!note.rationale || !note.evolution) ? decisionFor(group[0],action,question) : {};
+  if (!note.evolution && !recovered.evolution && action && ['revise','adopt'].includes(note.relation) &&
+      !group[0].index?.sensitive && !unsafe.test(group[0].answer+group[0].question))
+    recovered.evolution=explicitChange(action,group[0].answer,group[0].question);
   const reasonText=note.rationale || recovered.rationale || choice?.reason;
   const rationale=reasonText && action && (reasonText===recovered.rationale || note.checkedReason && !choice ||
     group.some(t=>supportedReason(action,reasonText,t.answer,t.question))) ? reasonText : '';
@@ -386,6 +405,25 @@ function addStep(core,extra) {
   return clip(joinFacts(clip(steps[0]||core,90),extra),180);
 }
 
+// Delivery updates the outcome, not the implementation. A request that also
+// asks for a new mechanism is not a receipt, regardless of word order.
+function deliveryOnly(request,action) {
+  const ship=/热(?:更新|同步|加载)|发布|(?<!开)发(?:新|正式)?版|上线|部署|打包|同步.{0,12}(?:开发版|安装版|本机|本地|GitHub)/i;
+  if (!ship.test(request) || action && !ship.test(action)) return false;
+  const receipt=action.replace(/(?:将|把)(?:这次|本次|上述|该)?(?:改动|修复|修改|优化)(?=打包|同步|发布|部署|热更新)/g,'');
+  return !/修复|修正|新增|增加|引入|支持|实现|重构|重写|替换|移除|删除|改(?:用|为|成)|采用|换成|修改|更改|关闭|开启|启用/.test(request+' '+receipt);
+}
+
+// Only keep independent sentences when a removal explicitly identifies
+// the obsolete step. With no reliable anchor prefer the new solution.
+function withoutRemovedStep(action,revision) {
+  const label=revision.match(/(?:移除|删除|撤掉|去掉|停用)(?:了)?[「“]?([\p{L}\p{N}]{2,12}?)(?:按钮|入口|控件|图标|开关|菜单|」|”)/u)?.[1];
+  if (!label) return '';
+  const steps=parts(action);
+  const kept=steps.filter(step=>!step.replace(/[「“][？?][」”]/g,'问号').includes(label));
+  return kept.length<steps.length ? sentences(kept) : '';
+}
+
 function evolve(prior,next,t,note,pr) {
   const review=reviewFinding.test(next.outcome) && !passed(next.outcome);
   if (review && next.state!=='仅建议' && next.state!=='已中断' && !/已(?:解决|修复|处理|消除)|未发现|没有发现/.test(next.outcome))
@@ -395,15 +433,22 @@ function evolve(prior,next,t,note,pr) {
   if (next.evolution && next.action && prior.cause && !next.cause &&
       !/误判|推翻|判断有误|原因有误|并非|另有原因|重新定位/.test(t.answer)) next.cause=prior.cause;
   if (!next.evolution && prior.evolution) next.evolution=prior.evolution;
-  if (prior.action && /^(?:已)?(?:将.{0,16})?发布(?:了|为|到|至|版本|新版|修复|正式)/.test(next.action) &&
-      /已发布|发布成功/.test(next.outcome) && !/采用|改用|替换|移除|新增|删除|修正|改为/.test(next.action))
+  if (prior.action && next.state!=='仅建议' && !pause.test(t.question) && deliveryOnly(t.question,next.action))
     next.action=prior.action;
   if (acceptance.test(t.question) && prior.action && prior.outcome && !next.remaining &&
       !unresolved(next.outcome) && !/改用|改为|换成|替换|撤回|放弃|回滚/.test(next.action+' '+next.outcome) &&
       !measurements.test(next.outcome) && !passed(next.outcome) && next.state!=='仅建议')
     return {...prior,question:next.question};
   const changed=next.action && next.action!==prior.action;
-  const replaced=replaceAttempt.test(t.question) || (changed && replacement.test(next.action+' '+t.question));
+  const revision=note?.relation==='revise';
+  const removal=changed && /移除|去掉|删除|撤掉|停用|(?:^|[，。])(?:已)?取消(?!或|和|与|、)/.test(next.action);
+  if (revision && removal && prior.action) {
+    const keep=withoutRemovedStep(prior.action,next.action);
+    if (keep) next.action=addStep(keep,next.action);
+  }
+  const detail=revision && /微调|局部|细节/.test(t.question) && !/撤回|弃用|回滚|不再使用|放弃/.test(next.action);
+  const replaced=replaceAttempt.test(t.question) || removal ||
+    (changed && !detail && replacement.test(next.action+' '+t.question));
   const canceled=revoked.test([note?.action,next.outcome,next.remaining].join(' ')) || pause.test(t.question);
   const failedNow=failed.test(next.outcome) && !passed(next.outcome);
   // A review can reopen a verified issue without revoking its implementation.
@@ -411,7 +456,8 @@ function evolve(prior,next,t,note,pr) {
   if (prior.action && !replaced && !canceled && !failedNow && next.state!=='仅建议') {
     if (!next.action && (pr || review || next.kind==='咨询' || next.state==='已验证' || reporting(next.outcome)))
       next.action=prior.action;
-    else if (changed && (addition.test(next.action+' '+t.question) || /评审|review|审查/i.test(t.question) ||
+    else if (changed && (revision || (!note && /^(?:现在|目前)(?:点击|按下|打开)/.test(next.action)) ||
+        addition.test(next.action+' '+t.question) || /评审|review|审查/i.test(t.question) ||
         (pr && /增加|新增|添加|add(?:ed)? /i.test(next.action))))
       next.action=addStep(prior.action,next.action);
     if (next.action && !next.cause && prior.cause &&
@@ -525,7 +571,10 @@ export function entriesFor(turns,index,grouping) {
     }
     if (entry.automatic && !entry.curated && index.directory?.bindings) {
       const topic=topicHint(entry.question,index.directory.bindings[bindingKey(entry,turns)]);
-      if (topic) entry.topic=topic;
+      if (topic) {
+        entry.topic=topic;
+        entry.directoryTopic=true;
+      }
     }
     return entry;
   });

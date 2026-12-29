@@ -282,8 +282,9 @@ export function createScheduler({run=reviewWithCodex,clock=Date.now,dir=data}={}
       }
     } else {
       // Automatic selection ranks older gaps before routine recent turns.
-      // Reclassification runs last, only with per-thread title consent.
-      if (!selectRounds(turns,index,now).rounds.length) directory=planDirectory(turns,index,now,grouping);
+      // reserve() still gives summaries priority. A rejected row in backoff
+      // must not starve an otherwise eligible directory for the whole day.
+      if (index.titleAccess) directory=planDirectory(turns,index,now,grouping);
       if (!index.missing.length && !directory?.digest) {
         current.next=directory?.due??Infinity;
         return current.status='ready';

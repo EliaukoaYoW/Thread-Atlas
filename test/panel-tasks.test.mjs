@@ -17,7 +17,7 @@ const {coverage,sources,notesPath}=await import('../plugins/timeline/backfill.mj
 const {entriesFor,organize}=await import('../plugins/timeline/summary.mjs');
 const {members,revisionOf}=await import('../plugins/timeline/turn-data.mjs');
 const {refinementPlan,selectRounds}=await import('../plugins/timeline/review.mjs');
-const empty={automatic:[],saved:[],filled:[]};
+const empty={automatic:[],saved:[],filled:[],titleAccess:true,autoTopics:true};
 const watch='a'.repeat(24),refine={action:'refine',key:'b'.repeat(24),start:1};
 const fill={action:'fill',key:'c'.repeat(24)};
 const cancel=task=>({action:'cancel',key:task.key});

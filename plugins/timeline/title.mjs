@@ -201,8 +201,30 @@ function imageHeadline(turn) {
   return titleIssue(label,[turn]) ? '图片内容待确认' : label;
 }
 
+// In "check A, B and C ... is that correct? Last time we changed ..."
+// the retrospective is context, not another candidate for the main object.
+export function inspectionTitle(input) {
+  const request=readable(input).split(/[?？。！\n]/,1)[0].trim();
+  const match=request.match(/^(?:请|帮我|麻烦)?(?:扫描|检查|核对|审查|排查|评估)(?:一下|下)?(?:目前|当前|现有)?的?(?:这些|这个)?(.{2,70}?)[，,]?(?:是否|是不是|有没有)(?:正确|合理|准确|有误|问题|出错)$/);
+  if (!match) return;
+  const objects=match[1].split(/(?:[，,、]\s*)?(?:以及|还有|和|与)|[，,、]/).map(s=>s.trim()).filter(Boolean);
+  if (objects.length<2 || objects.some(x=>x.length>16 || /[?？。!！\/\\]/.test(x))) return;
+  const head=objects[0];
+  // Drop repeated qualifiers, e.g. 订单校验、计费、订单退款.
+  const names=objects.map((s,i)=>{
+    const noun=s.split('的').at(-1);
+    const prefix=i && noun.match(/^(.{2,6})(.{2,})$/);
+    if (prefix && head.startsWith(prefix[1])) return prefix[2];
+    return noun;
+  });
+  const title=names.slice(0,-1).join('、')+'与'+names.at(-1)+'效果排查';
+  if (title.length<=32) return title;
+}
+
 export function headline(group) {
   if (group.length===1 && imageOnly(group[0])) return imageHeadline(group[0]);
+  const inspection=group.length===1 && inspectionTitle(group[0].question);
+  if (inspection && !titleIssue(inspection,group)) return inspection;
   const requests = group.map((t,i)=>intent(imageOnly(t) || (i && adoption(t.question)) ? '' : t.question));
   const questions = requests.map(t => clean(t.goal).slice(0,1800));
   const answers = group.map(t => clean(intent(t.answer || '').goal).slice(0,400));

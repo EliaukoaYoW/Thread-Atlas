@@ -3,11 +3,14 @@
 const uncertain=/假如|如果|假设|举例|例如|比如|示例|建议|打算|计划|可能|猜测|预计|应该|希望|拟采用|准备|可以考虑|[?？]|\b(?:would|could|suggest|example|might|if)\b/i;
 const negated=/(?:没有|尚未|未能|并未|未|不曾|不会|不再|不)(?:采用|选择|使用|改用|改为|实施|启用|撤销|回滚|移除|放弃|撤掉)|(?:did not|not yet|never)\b/i;
 const retired=/撤掉|撤销|回滚|弃用|撤回|放弃|移除|删除|停用|不再(?:用|使用|承担|保留)|未采纳|不采用|未选|没选|discarded|reverted|removed/i;
-const adopted=/(?:采用|选用|选择|决定用|改用|改为|换成|切换到|引入|启用|使用|保留|新增|增加|添加|设置|已将|已把|改成|替换为|统一|分离|限制|移除|撤掉|关闭|合并|拆分|回滚|复用|停用|调整|\b(?:chose|adopted|switched to|implemented)\b)/i;
-const committed=s=>!!s && !uncertain.test(s) && !negated.test(s) && adopted.test(s) && !/^(?:之前|原来|曾经|原先|原本|此前|最初)/.test(s);
+const adopted=/(?:采用|选用|选择|决定用|改用|改为|换成|切换到|引入|启用|使用|保留|新增|增加|添加|设置|已将|已把|改成|替换为|统一|分离|限制|移除|撤掉|关闭|合并|拆分|回滚|复用|停用|调整|恢复|\b(?:chose|adopted|switched to|implemented)\b)/i;
+const committed=s=>!!s && !uncertain.test(s) && !negated.test(s) && (adopted.test(s) || /(?:串行|并行)执行/.test(s)) && !/^(?:之前|原来|曾经|原先|原本|此前|最初)/.test(s);
 const normalized=s=>s.toLowerCase().replace(/[\s\p{P}\p{S}]/gu,'');
 function linked(a,b) {
-  const tokens=s=>s.replace(adopted,(m,i)=>m==='调整' && i>1 ? m : ' ').toLowerCase().replace(/(?:最终|已经|实现|问题|方案|\b(?:the|and|with|for|this|from)\b)/g,' ')
+  // Normalise the modifier only when comparing a restoration, not e.g.
+  // "原文" and "文" in an unrelated change.
+  const restoring=/恢复|还原/.test(a) || /恢复|还原/.test(b);
+  const tokens=s=>(restoring?s.replace(/原(?:有的?|来的?)?(?=\p{Script=Han}{2})/gu,''):s).replace(adopted,(m,i)=>m==='调整' && i>1 ? m : ' ').toLowerCase().replace(/(?:最终|已经|实现|问题|方案|\b(?:the|and|with|for|this|from)\b)/g,' ')
     .match(/[\p{Script=Han}]{2,}|[a-z0-9_]{3,}/gu) || [];
   const targets=tokens(b);
   return tokens(a).some(key=>targets.some(other=>{
@@ -27,6 +30,8 @@ function sameMethod(method,action) {
   // "using the cache". A replacement must match the new method, too.
   if (retired.test(method) && !retired.test(action)) return false;
   const current=action.split(/[，,]\s*(?=(?:已|最终)?(?:改用|改为|采用|换成|切换到))/).at(-1);
+  const concurrency=method.match(/(串行|并行)(?:执行|运行|处理|调度)/)?.[1];
+  if (concurrency && !/未|不再|不会/.test(current) && current.includes(concurrency)) return true;
   return linked(method,current);
 }
 export function choiceParts(text) {
@@ -53,8 +58,36 @@ function grounded(reason,source) {
     pairs.filter(p=>!b.includes(p)).length<=2 && [...a].every(c=>b.includes(c)) && linked(reason,source);
 }
 const evidenceLines=text=>(text||'').replace(/(?:\x60{3}|~{3})[\s\S]*?(?:\x60{3}|~{3}|$)|\[代码或日志\][\s\S]*?(?:\[\/代码或日志\]|$)|^[ \t]*[>|].*$/gm,'\n…\n')
-  .replace(/[*\x60]/g,'').split(/[。！!；\n]|(?<=[?？])/u).map(s=>s.trim().replace(/^[-+]\s*/,'' )).filter(Boolean);
+  .replace(/[*\x60]/g,'').split(/[。！!；\n]|(?<=[?？])(?![」”’）)\]])/u).map(s=>s.trim().replace(/^[-+]\s*/,'' )).filter(Boolean);
 const reasonLabel=/^(?:选择理由|采用理由|选择原因|这样做是为了|这样做是因为|目的(?:是|在于)|原因(?:在于|是)?|因为|为了|这样可以|以便|这样能|so that |because )[\s：:]*/i;
+// Only materialize a change the answer actually states. A switch does
+// not in itself prove the reason, or that a previous proposal was deployed.
+export function explicitChange(action,answer,question='') {
+  if (!action || !answer) return '';
+  for (const line of evidenceLines(answer)) {
+    const s=line.replace(/[「“][？?][」”]/g,'问号');
+    if (uncertain.test(s) || negated.test(s) || /^(?:待办|需要|预计|尝试|可|暂未|应|将|可选|下一步)|已取消(?:了)?(?:移除|删除|停用)|(?:不(?:会|必)|无需|不能|无法|未|无须|需要)(?:再)?(?:删除|移除|取消|停用|恢复)/.test(s) ||
+        /(?:之前|此前|曾经|原来|没有|不能|请|是否|待|^无需|尚未|需先|并非|不要|未曾|不能再|并未|^若|^当)/.test(s) ||
+        /[<>@/\\]|[a-z]+:|\d{7}/i.test(s)) continue;
+    const change=s.match(/(?:^|[，,：:])\s*(?:现已|已经|已)?((?:移除|撤掉|取消|停用|删除|恢复)(?:了)?[^，,：:]{2,36})(?=[，,]|$)/)?.[1];
+    if (change && !/失败|未成功|无法|异常|报错|步骤|方法|风险|时$|后$|前$/.test(change)) {
+      const verb=change.slice(0,2);
+      const object=change.slice(2).replace(/^(?:了|原有的?|原来的?)/,'');
+      // A scoped, completed change can be absent from the condensed action.
+      // Require that the same sentence names its enclosing feature.
+      if (verb==='移除' && /^移除原(?:有|来的?)/.test(change) && linked(s,action) && /[，,：:]/.test(s)) return '已'+change+'。';
+      if (!(verb==='恢复' ? /恢复/.test(action) && /改为|改用|改成|换成|恢复|还原/.test(question) :
+            /移除|去掉|删除|撤掉|停用|取消|弃用/.test(action+' '+question)) ||
+          !(linked(object,action) || linked(object,question))) continue;
+      return '已'+change+'。';
+    }
+    const stopped=s.match(/^([^，,：:]{0,20}不再(?:向|使用|通过|采用|依赖|在|由|将|把)[^，,：:]{2,38})(?:[，,]|$)/)?.[1];
+    if (stopped && !/失败|错误|风险|异常/.test(stopped) && linked(stopped,action)) return stopped+'。';
+  }
+  return '';
+}
+
+const words=new Intl.Segmenter('zh-CN',{granularity:'word'});
 function* reasons(answer,question) {
   const lines=evidenceLines(answer);
   for (const [i,s] of lines.entries()) {
@@ -81,6 +114,17 @@ function* reasons(answer,question) {
     if (/^(?:因此|所以|为此|于是)/.test(s) && prev.length>=4 && !uncertain.test(prev) &&
         /无法|过高|延迟|太慢|失败|影响|耗时|丢失|阻塞|负担|限制|重复/.test(prev))
       yield {method,reason:prev};
+  }
+  // A parenthesized design constraint may be in the omitted middle of a
+  // long request. Require both the object and the actual change in the reply.
+  for (const [,reason] of question.matchAll(/[（(]((?:保持|保留|避免|防止|确保)[^()（）\n。]{4,36})[）)]/g)) {
+    if (uncertain.test(reason) || /例如|比如|假设|建议|假如|如果|^[ \t]*>/m.test(question)) continue;
+    const target=reason.slice(2);
+    const scope=[...words.segment(target)].filter(w=>w.isWordLike && w.segment.length>=2).map(w=>w.segment);
+    const method=lines.find(s=>committed(s) && !retired.test(s) && (linked(s,target) ||
+      /^(?:已|已将|已把)?(?:保留|恢复)/.test(s) && /^(?:保持|保留)/.test(reason) &&
+      scope.some(word=>s.includes(word) && question.split('（'+reason)[0].includes(word))));
+    if (method) yield {method,reason};
   }
   const request=choiceParts(question);
   if (request && !/[>\x60?？]/.test(question) && lines.some(s=>{

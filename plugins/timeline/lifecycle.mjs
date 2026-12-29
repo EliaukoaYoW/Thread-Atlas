@@ -36,6 +36,22 @@ export function subject(title) {
     .replace(/(?:第[\d一二三四五六七八九十]+[次版轮]|优化|修复|修正|调整|改进|迭代|完善|修订|排查|复测|验证|重试|测试|方案|问题|结果|回归|再现|处理|改造|实现|故障|异常)+$/g,'');
 }
 
+// Bridge a missing model row only for an immediate control interaction
+// and a concrete failure. Confirm the object from the previous work and
+// the current reply, not just a generic “it doesn't work”.
+function controlFeedback(previous,turn) {
+  const text=plain(turn.question);
+  if (text.length>52 || !/^(?:刚才|我|刚|这次)?(?:点|按|打开|切到|切换|勾选)/.test(text) ||
+      !/没有|没反应|无效|不见|不对|无法|空白|没显示|报错|不生效/.test(text)) return false;
+  const context=previous.question+' '+previous.answer;
+  const target=text.match(/(?:点击?|按下?|打开|切到|切换|勾选)\s*[「“]?([^，。！\s」”]{1,10}?)(?=但是|但|后|了|[，。！\s」”])/u)?.[1];
+  if (!target) return false;
+  if (/^[?？×+]$/.test(target))
+    return /按钮|图标|入口|控件/.test(context) && /按钮|图标|点击|按下/.test(turn.answer) &&
+      turn.answer.normalize('NFKC').includes(target.normalize('NFKC'));
+  return target.length>=2 && context.includes(target);
+}
+
 function revision(group,priorTitle,next,note) {
   const text=plain(next.question);
   if (revisionOnly.test(text)) return true;
@@ -223,6 +239,7 @@ export function groupIssues(turns,{notes,completed},grouping='standard') {
           completed[i+1].previous===(completed[i+1].signature ? turnSignature(t) : t.turnId) &&
           focusShift(completed[i-1],note,completed[i+1],text,goals[i+1]?.question);
         const infer=grouping!=='strict' && (accept || delivery || feedback || followStage.test(text) ||
+          (!note && !last.base && last.numbers.at(-1)===i && controlFeedback(turns[i-1],t)) ||
           revision(prior,last.title,goals[i],note) || (local && sameTopic(prior,goals[i])));
         const newPhase=!feedback && !ref && phaseBoundary(last,completed,note,text);
         if (!shifted && !newPhase && (note?.previous || infer || (grouping==='broad' && !last.base &&

@@ -60,7 +60,7 @@
    - 想自动整理，双击 **Install.command**。
    - 想从首次打开就仅在本机归纳，在解压目录打开终端，执行 `sh Install.command --local-only`。
 3. 看到 **✓ 已安装并启用** 后按回车。打开已有的本地长对话，在右侧新建标签页，选 **对话时间线**。也可以在输入框键入 `@` 选中插件，发送「打开当前会话的对话时间线」。发送消息会像正常对话一样使用模型。
-4. 看到按问题分组的卡片即安装成功。点概览中的主题看相关问题，按 `/` 输入关键词或轮次（如 `#4`），按 Esc 返回。齿轮里的「使用后台模型」对本机所有会话生效。关闭时「用模型整理本会话的历史主题」置灰，开启后可按会话单独授权。
+4. 看到按问题分组的卡片即安装成功。点概览中的主题看相关问题，按 `/` 输入关键词或轮次（如 `#4`），按 Esc 返回。齿轮里的「使用后台模型」对本机所有会话生效。启用后台模型后，主题分散时会自动整理历史标题并使用账号额度。可在当前会话关闭「用模型整理本会话的历史主题」并保存。
 
 | 选择主题 | 检查后台开关 |
 | :--- | :--- |
@@ -169,7 +169,7 @@ and confirm the plugin is enabled.
 1. Use a Codex desktop build that supports local chats, plugins and side panels. You need Node.js 20.3+ and a Codex CLI with plugin support. The launcher can use bundled versions on macOS.
 2. Download `thread-atlas.zip` and `thread-atlas.zip.sha256` from the same release. In the download folder, run `shasum -a 256 -c thread-atlas.zip.sha256`. Only extract the ZIP if the checksum matches. Keep the hidden `.agents` directory. The launcher is unsigned. No GitHub account, administrator rights or dependency download is required.
 3. **Choose your privacy setting before opening the panel.** New installations send selected excerpts to the model using your ChatGPT sign-in and allowance when the panel is visible and the chat is idle. Double-click **Install.command** for that default, or run `sh Install.command --local-only` in the extracted directory to start with local summaries only. With Node on PATH, `node install.mjs` accepts the same flag.
-4. After **Installed and enabled** appears, open a local chat and select **对话时间线** in a new side tab. Search with `/` or type `#4` for turn four. The gear controls background summaries across local chats. The switch for grouping historical topics stays visible but disabled until you enable the background model. Opt in separately for each chat.
+4. After **Installed and enabled** appears, open a local chat and select **对话时间线** in a new side tab. Search with `/` or type `#4` for turn four. The gear controls background summaries across local chats. When background summaries are enabled, grouping fragmented topics by title is automatic and uses account allowance. To opt out for the current chat, turn off **用模型整理本会话的历史主题** and save.
 5. For a custom CLI, prefix the Node commands with `CODEX_BINARY="/absolute/path/to/codex"`. If the panel is missing, check the active Codex profile, reopen the tab and restart the desktop app if needed. Automatic scrolling requires macOS and optional Accessibility access.
 6. A standard installation checks tool isolation in a blank temporary profile, without starting a model turn. Local-only installation skips the check. If you see **Background isolation unconfirmed**, local summaries still work. Update the CLI or select a compatible one. Account and model access are checked separately at runtime.
 7. To upgrade from 0.27.0, close timeline panels, leave the old plugin installed and enabled, and rerun the installer. It migrates installer-managed copies to `timeline@thread-atlas`, copies summaries and preferences, and retains the old data. Existing settings persist. If a marketplace is already registered from another source, update there. To uninstall, use plugin settings or the CLI commands above, removing the marketplace only if dedicated to this plugin. Read the privacy guide for data removal steps before uninstalling.

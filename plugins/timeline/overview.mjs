@@ -33,12 +33,14 @@ const categoryRules=[
 ];
 const navigation=/(?:主对话|原文|轮次|历史|会话|消息|时间线|远程|本机|本地|跨设备).{0,10}(?:定位|跳转)|定位.{0,8}(?:主对话|助手|跳转|交互|界面|导航)|跳转主对话|定位后时间线/;
 const remote=/远程|远端|服务器|跨设备|跨主机/;
+const quality=/摘要质量|摘要标题|模型标题|摘要事实|摘要来源|标题提炼|摘要字段|方案取舍摘要/;
 export function canonicalTopic(title,value) {
   const hint=topicHint(title,value);
   const text=title+' '+(hint||'');
   if (/(?:地图|坐标|地理|位置服务|产品定位|市场定位|定位根因|定位故障)/.test(title)) return hint;
   if (/(?:服务器|远程|远端).{0,10}(?:信任|授权|认证)|辅助功能权限/.test(title) && /定位/.test(text) && !/跳转|定位/.test(title))
     return '定位与授权';
+  if (hint && quality.test(hint)) return '摘要质量';
   if (/(?:轮次|问答|摘要|多轮|问题|追问).{0,8}(?:归并|合并)|多轮修订/.test(title) && !/定位|标题|后台摘要/.test(title)) return '问题归并';
   if (/公开发行|发布维护|更新升级|插件更新|更新包|检查更新|版本热加载|版本发布|安装包|自更新|更新校验|发布正式版|发布.{0,12}修复版本/.test(text) &&
       /插件|时间线|定位|安装包|更新包|检查更新|公开发行|版本发布维护/.test(text))
@@ -50,7 +52,7 @@ export function canonicalTopic(title,value) {
     return remote.test(hint||'') ? '远程会话定位' : '主对话定位';
   }
   if (/后台摘要|自动摘要|自动提炼摘要|时间线自动补齐/.test(text)) return '后台摘要';
-  if (/摘要质量|摘要标题|模型标题|摘要事实|摘要来源|标题提炼|摘要字段|方案取舍摘要/.test(text)) return '摘要质量';
+  if (quality.test(text)) return '摘要质量';
   if (/会话概览|对话概览/.test(text)) return '会话概览';
   if (/面板交互|时间线.{0,10}(?:视觉|交互|底部操作|帮助区|标题模式|只看标题|标题切换)|导航体验|设置展示|设置界面|时间线界面/.test(text)) return '时间线交互';
   if (!hint) return;
@@ -106,6 +108,15 @@ function candidates(title) {
   return result;
 }
 
+// A validated full-directory assignment takes precedence over the lexical
+// fallback. Never attach an explicitly local title to a remote-only group.
+export function entryTopic(note) {
+  const assigned=note.directoryTopic && topicHint(note.question,note.topic);
+  if (assigned && !(remote.test(assigned) && /本地|本机/.test(note.question) && !remote.test(note.question)))
+    return assigned;
+  return canonicalTopic(note.question,note.topic);
+}
+
 export function topicsFor(entries) {
   const ready=entries.filter(n=>n.state!=='进行中' && n.state!=='已中断' &&
     n.question && n.question!=='待确认的讨论主题' && (n.action || n.outcome || n.remaining || n.attempt));
@@ -113,7 +124,7 @@ export function topicsFor(entries) {
   const counts=new Map(),rows=[],hints=new Map(),labels=new Map();
   for (const note of ready) {
     const names=candidates(note.question);
-    const hint=canonicalTopic(note.question,note.topic);
+    const hint=entryTopic(note);
     if (hint) {
       labels.set(key(hint),hint);
       names.set(key(hint),hint);

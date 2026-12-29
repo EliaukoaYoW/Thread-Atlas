@@ -2,7 +2,7 @@
 // examples, responses or a second copy of the timeline.
 import { entriesFor } from './summary.mjs';
 import { members, fingerprint, turnSignature } from './turn-data.mjs';
-import { topicHint, topicsFor, bindingKey, canonicalTopic } from './overview.mjs';
+import { topicHint, topicsFor, bindingKey, entryTopic } from './overview.mjs';
 import { unsafe, skipRecording } from './semantics.mjs';
 
 const topicId=name=>'T'+fingerprint(name.normalize('NFKC').replace(/\s/g,'').toLowerCase()).slice(0,12);
@@ -13,31 +13,50 @@ const maxBatch=48, refreshAfter=30*60_000;
 function approved(turns,index,grouping) {
   return entriesFor(turns,index,grouping).filter(e=>e.automatic && !e.curated &&
     safeTitle(e.question) && !/待确认的讨论主题|图片内容待确认/.test(e.question) &&
+    // A bridge turn may still be local. In that case only reuse an exact
+    // stored title; never send a guessed local caption as a model title.
+    members(e).some(n=>index.completed[n-1]?.question===e.question) &&
     members(e).every(n=>{
       const t=turns[n-1];
-      return index.completed[n-1] && !t.index?.sensitive && !skipRecording(t.question) &&
+      return !t.pending && !t.aborted && !t.index?.sensitive && !skipRecording(t.question) &&
         !unsafe.test(t.question) && !unsafe.test(t.answer);
     }));
 }
 
-function catalogue(entries,limit=12) {
+function catalogue(entries,limit=12,establishedOnly=false) {
+  // Include stable names inferred from multiple approved titles, even for
+  // older summaries without an explicit topic field.
+  const shared=new Map();
+  for (const group of topicsFor(entries)) if (group.starts.length>1 && topicHint('',group.name))
+    for (const start of group.starts) shared.set(start,group.name);
   const map=new Map();
   for (let i=entries.length-1;i>=0;i--) {
-    const e=entries[i], name=canonicalTopic(e.question,e.topic);
+    const e=entries[i], name=shared.get(e.start) || entryTopic(e);
     if (!name) continue;
     const id=topicId(name);
-    if (map.size===limit && !map.has(id)) continue;
+    if (!safeTitle(name)) continue;
     if (!map.has(id)) map.set(id,{id,name,issues:[]});
     const {issues}=map.get(id);
     if (issues.length<2) issues.push({issueId:e.start,title:e.question});
   }
-  return [...map.values()];
+  // A run of recent one-off labels must not evict the established catalogue.
+  const known=[...map.values()].filter(g=>g.issues.length>1);
+  return (establishedOnly || known.length>=4 ? known : known.concat([...map.values()].filter(g=>g.issues.length===1))).slice(0,limit);
+}
+
+function fragmentation(entries) {
+  const topics=topicsFor(entries);
+  const singletons=new Set(topics.filter(g=>g.starts.length===1).map(g=>g.starts[0]));
+  const recent=entries.slice(-10).filter(e=>singletons.has(e.start));
+  const fragmented=entries.length>=6 && (singletons.size>=topics.length*0.65 || recent.length>=6);
+  return {fragmented,singletons};
 }
 
 export function priorCatalogue(turns,index,before,grouping) {
   if (index.titleAccess!==true) return [];
-  if (!index.directory && !index.completed.some(n=>n?.topic)) return [];
-  return catalogue(approved(turns,index,grouping).filter(e=>e.end<before));
+  const prior=approved(turns,index,grouping).filter(e=>e.end<before);
+  if (index.autoTopics && !index.directory && !fragmentation(prior).fragmented) return [];
+  return catalogue(prior);
 }
 
 // Reconcile only a changed backlog. Revisit earlier singleton assignments
@@ -53,22 +72,28 @@ export function planDirectory(turns,index,now,grouping) {
     (index.directory?.bindings?.[key] ? seen : pending).push(e);
   }
   if (!pending.length) return;
-  const topics=topicsFor(entries);
-  const fragmented=topics.length && topics.filter(g=>g.starts.length===1).length>=topics.length*0.65;
+  const {fragmented,singletons}=fragmentation(entries);
+  if (index.autoTopics && !fragmented && !index.directory?.more) return;
   if (pending.length<(fragmented ? 6 : 10) && !(index.directory?.more && pending.length)) return;
   const due=(index.directory?.at||0)+refreshAfter;
   if (index.directory && now<due) return {due};
   const selected=pending.slice(-maxBatch);
   if (selected.length<maxBatch && fragmented && !index.directory?.more) {
-    const singletons=new Set(topics.filter(g=>g.starts.length===1).map(g=>g.starts[0]));
     const revisit=seen.filter(e=>singletons.has(e.start));
     selected.unshift(...revisit.slice(-Math.min(8,maxBatch-selected.length)));
   }
   const rows=selected.map(e=>{
-    const topic=canonicalTopic(e.question,e.topic);
+    const topic=entryTopic(e);
     return {issueId:e.start,title:e.question,...(topic && {topic})};
   });
-  const payload={issues:rows,catalogue:catalogue(seen,20)};
+  // Seed even the first batch with repeated labels from the whole session.
+  // Only send issue numbers, approved titles and topic names.
+  const payload={issues:rows,catalogue:catalogue(entries,20,true)};
+  const ids=new Set(payload.catalogue.map(t=>t.id));
+  for (const t of catalogue(seen,20,false)) {
+    if (payload.catalogue.length>=20) break;
+    if (!ids.has(t.id)) payload.catalogue.push(t);
+  }
   const keys=selected.map(e=>bindingKey(e,turns));
   const digest=fingerprint([keys,payload,grouping,index.directory?.at]);
   const retained={};
