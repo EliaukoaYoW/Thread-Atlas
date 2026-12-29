@@ -37,6 +37,58 @@ test('a paired Linux profile keeps click-to-copy on desktops without the Mac ada
   assert.deepEqual(modes('MacIntel',undefined),[false,false]);
   for(const platform of ['Win32','Linux x86_64']) assert.deepEqual(modes(platform,'navigator'),[false,true]);
 });
+test('turning on background summaries enables the visible topic switch without opting in',async()=>{
+  const html=await readFile(new URL('../plugins/timeline/panel.html',import.meta.url),'utf8');
+  const start=html.indexOf('function describeMode(');
+  const mode=new Script(html.slice(start,html.indexOf('modelEnabled.onchange=',start))+'\ndescribeMode');
+  const controls={modelEnabled:{checked:false},titleAccess:{checked:false},accessHelp:{},scope:{},
+    accessDisclosure:'per-chat consent',options:{titleAccess:false}};
+  const accessBox={};
+  const update=mode.runInNewContext({...controls,$:selector=>selector==='#accessBox'?accessBox:null});
+  update();
+  assert.equal(accessBox.hidden,false);
+  assert.equal(controls.titleAccess.disabled,true);
+  controls.modelEnabled.checked=true;
+  update();
+  assert.equal(controls.titleAccess.disabled,false);
+  assert.equal(controls.titleAccess.checked,false);
+  assert.equal(controls.accessHelp.textContent,controls.accessDisclosure);
+});
+test('ordinary settings hide trust details but keep Mac permission recovery and explicit management',async()=>{
+  const html=await readFile(new URL('../plugins/timeline/panel.html',import.meta.url),'utf8');
+  const start=html.indexOf('function assistantView(');
+  const view=new Script(html.slice(start,html.indexOf('function announceRequest(',start))+'\nassistantView');
+  const el=(tag,cls,text='')=>({
+    text,children:[],
+    append(...nodes){this.children.push(...nodes);},
+    replaceChildren(...nodes){this.children=nodes;},
+    toString(){return this.text+this.children.join('');}
+  });
+  const assistantBody=el(),assistantInfo=el();
+  const env={assistantBody,assistantInfo,el,assistantTimer:null,clearTimeout,pairingBusy:false,
+    managingNavigation:false,navigator:{platform:'MacIntel'}};
+  const render=view.runInNewContext(env);
+  const remote={platform:'linux',enabled:true,code:'REMOTE_ID'};
+  const local={platform:'darwin',enabled:true,state:'permission',trusted:['SERVER_ID']};
+  render(local);
+  assert.match(String(assistantBody),/去授权/);
+  assert.doesNotMatch(String(assistantBody),/SERVER_ID|已信任|撤销/);
+  env.managingNavigation=true;
+  render(local);
+  assert.match(String(assistantBody),/SERVER_ID.*撤销/);
+  render(remote);
+  assert.match(String(assistantBody),/核对身份.*REMOTE_ID/);
+  env.managingNavigation=false;
+  render(remote);
+  assert.ok(assistantInfo.hidden);
+  assert.equal(String(assistantBody),'');
+  env.navigator.platform='Win32';
+  for(const info of [local,remote]){
+    render(info);
+    assert.ok(assistantInfo.hidden);
+    assert.equal(String(assistantBody),'');
+  }
+});
 test('missing focus notification is retried once, without stealing focus or repeating an accepted request',async()=>{
   const html=await readFile(new URL('../plugins/timeline/panel.html',import.meta.url),'utf8');
   const script=new Script(html.slice(html.indexOf('function announceRequest('),html.indexOf('function confirmHost('))+'\nannounceRequest');

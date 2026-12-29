@@ -1,8 +1,9 @@
-## What's new in v0.31.2
+## What's new in v0.31.3
 
-- **Smaller updates for Linux workspaces.** Once v0.31.2 is installed, the Linux updater downloads only the plugin files, about 180 KB. It skips the two Mac binaries and screenshots, retries interrupted downloads once and verifies SHA-256 before installation.
-- **Upgrading from v0.31.1 or earlier?** Your current updater still downloads the full archive. If it times out, install the full `thread-atlas.zip` on the Linux host once. The `thread-atlas-linux-update.zip` asset is for the in-panel updater only.
-- Mac users can keep v0.31.1. Remote navigation and the Mac helper protocol are unchanged.
+- **Historical topics stay visible.** With background summaries off, the switch is disabled and explains how to enable it. Model grouping still requires a separate choice per chat.
+- **Trust details stay out of everyday settings.** On Mac, open **关于时间线 → 管理定位** at the bottom of the timeline to manage trusted servers locally or reconnect a Linux workspace. A changed key or revoked trust still requires confirmation.
+- **First use on Mac.** Connect to a trusted Linux host in Codex, open a local Mac timeline and grant Accessibility access. The first successful jump remembers that server for message navigation only. Windows desktops support copying a search phrase for manual lookup.
+- Use `thread-atlas.zip` for installation. The smaller `thread-atlas-linux-update.zip` is for the Linux in-panel updater only. Both packages include the same settings fixes.
 
 For installer-managed versions from v0.29.0 onward, open timeline settings in a chat on the target host, choose **检查更新**, and confirm the upgrade. For older versions, run the installer on that host.
 
@@ -25,11 +26,12 @@ For manual installation on macOS, download **thread-atlas.zip** under Assets. Ch
 
 New installations use your ChatGPT allowance to summarize selected conversation excerpts. For local summaries only, use `sh Install.command --local-only`.
 
-## v0.31.2 更新内容
+## v0.31.3 更新内容
 
-- **Linux 后续更新约 180 KB**。装好 v0.31.2 后，面板只下载运行所需的文件，省去两个 Mac 助手和产品截图。下载中断可自动重试一次，安装前仍校验 SHA-256。
-- **从 v0.31.1 及更早版本升级**时，旧更新器仍会下载完整包。若遇到超时，请在 Linux 服务器上使用完整的 `thread-atlas.zip` 升级一次。`thread-atlas-linux-update.zip` 仅供面板内更新使用。
-- Mac 可继续使用 v0.31.1。远程定位功能和助手协议保持不变。
+- **历史主题开关始终可见**。关闭后台模型时，开关置灰并说明启用条件。使用模型整理历史主题仍需按会话单独开启。
+- **日常设置默认隐藏信任信息**。在 Mac 的时间线底部打开「关于时间线」→「管理定位」，可在本地会话管理已信任的服务器，或在远程会话重新连接。密钥变化或信任已撤销时仍需核对身份。
+- **首次使用**。先用 Codex 连接可信的 Linux 主机，在 Mac 打开本地时间线并允许辅助功能。首次跳转成功后自动记住服务器，仅用于消息定位。Windows 桌面端可复制定位词手动查找。
+- 手动安装使用 `thread-atlas.zip`。较小的 `thread-atlas-linux-update.zip` 供 Linux 面板内更新使用，两个包都包含相同的设置修复。
 
 通过安装包安装的 v0.29.0 及以上版本，可在对应环境的时间线设置中点 **检查更新** 并确认升级。更早版本请在运行插件的设备上使用安装包升级。
 

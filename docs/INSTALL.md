@@ -60,7 +60,7 @@
    - 想自动整理，双击 **Install.command**。
    - 想从首次打开就仅在本机归纳，在解压目录打开终端，执行 `sh Install.command --local-only`。
 3. 看到 **✓ 已安装并启用** 后按回车。打开已有的本地长对话，在右侧新建标签页，选 **对话时间线**。也可以在输入框键入 `@` 选中插件，发送「打开当前会话的对话时间线」。发送消息会像正常对话一样使用模型。
-4. 看到按问题分组的卡片即安装成功。点概览中的主题看相关问题，按 `/` 输入关键词或轮次（如 `#4`），按 Esc 返回。齿轮里的「使用后台模型」对本机所有会话生效。历史主题的模型整理需按会话单独开启。
+4. 看到按问题分组的卡片即安装成功。点概览中的主题看相关问题，按 `/` 输入关键词或轮次（如 `#4`），按 Esc 返回。齿轮里的「使用后台模型」对本机所有会话生效。关闭时「用模型整理本会话的历史主题」置灰，开启后可按会话单独授权。
 
 | 选择主题 | 检查后台开关 |
 | :--- | :--- |
@@ -91,16 +91,18 @@ v0.29.0 之前的版本需要先用安装包升级一次。开发版、手动注
 | 已安装但没有入口 | 确认安装和客户端使用同一用户及 `CODEX_HOME`。检查插件是否已启用，重开侧栏标签页，仍未出现时重启桌面客户端。 |
 | 只有本地摘要 | 检查齿轮开关和 ChatGPT 登录。面板可见时等待空闲，普通的最近两轮可能稍后整理。若 CLI 不能提供所需的隔离能力，后台任务不会提交摘录。 |
 | Mac 本机会话定位慢或无法跳转 | 自动定位需要辅助功能权限和唯一匹配。远距离定位会优先使用 Codex 内置的用户消息导航。主对话较窄时，客户端可能隐藏这个控件，插件会分段滚动。可加宽主对话，或等旧消息出现后点「继续定位」。在时间线内按 Esc 可停止续查。 |
-| Mac 连接 Linux 时，轮次旁显示复制图标 | 检查两端版本。远程定位已断开时，在远程时间线设置中点「重新连接」。也可复制定位词，在主对话中按 ⌘F、⌘V 查找。 |
+| Mac 连接 Linux 时，轮次旁显示复制图标 | 检查两端版本。远程定位已断开时，在时间线底部打开「关于时间线」→「管理定位」→「重新连接」。也可复制定位词，在主对话中按 ⌘F、⌘V 查找。 |
 | 助手无响应 | 打开 Mac 本地时间线，确认助手已就绪，两端时钟同步。保持主对话和对应时间线在同一前台窗口。 |
 
 ## 在 Mac 上定位 Linux 会话
 
 1. 在 Mac 和 Linux 上分别安装完整发行包 0.31.1 或更新版本。打开一次 Mac **本地**时间线，在齿轮设置查看「远程定位助手」。若提示缺少权限，点「去授权」，在 macOS 辅助功能设置中允许后点「重试」。更新后系统可能要求重新授权。
 2. 在你信任的 Linux 服务器上打开远程时间线，直接点轮次。首次成功定位后，Mac 自动记住该服务器配置的公钥。下次打开其他会话也能沿用。按 Esc 取消当前定位，旧消息尚未加载时可稍后重试。
-3. 如果提示服务器身份变化，先确认服务器或插件的密钥为何变更。确认可信后，在远程时间线设置中点「核对身份」。只有 Mac 弹窗和时间线中的四组识别码一致时才确认。无法解释变更时请取消，改用「复制定位词」。
+3. 如果提示服务器身份变化，先确认服务器或插件的密钥为何变更。确认可信后，点提示下方的「核对身份」。只有 Mac 弹窗和时间线中的四组识别码一致时才确认。无法解释变更时请取消，改用「复制定位词」。
 
-完整发行包中的助手默认随 Mac 本地插件启动，不添加系统登录项。可以在本地设置关闭助手或按识别码撤销信任。撤销后不会自动重新信任同一配置。远程设置中的「断开」会停用该配置的自动定位并删除签名私钥，所有 Mac 都需重新连接。Windows 和 Linux 桌面端可手动查找。
+完整发行包中的助手默认随 Mac 本地插件启动，不添加系统登录项。可在本地设置中关闭助手。请先通过 Codex 连接服务器。定位信任只用于跳转到消息，不授予登录服务器、访问文件或执行命令的权限。Windows 和 Linux 桌面端可复制定位词手动查找。
+
+从 v0.31.3 起，在 Mac 的时间线底部打开「关于时间线」→「管理定位」。在本地会话中，可按识别码撤销信任。撤销后不会自动重新信任同一配置。在远程会话中，点「断开」会停用该配置的自动定位并删除签名私钥，所有 Mac 都需重新连接。
 
 ## 终端安装与维护
 
@@ -167,7 +169,7 @@ and confirm the plugin is enabled.
 1. Use a Codex desktop build that supports local chats, plugins and side panels. You need Node.js 20.3+ and a Codex CLI with plugin support. The launcher can use bundled versions on macOS.
 2. Download `thread-atlas.zip` and `thread-atlas.zip.sha256` from the same release. In the download folder, run `shasum -a 256 -c thread-atlas.zip.sha256`. Only extract the ZIP if the checksum matches. Keep the hidden `.agents` directory. The launcher is unsigned. No GitHub account, administrator rights or dependency download is required.
 3. **Choose your privacy setting before opening the panel.** New installations send selected excerpts to the model using your ChatGPT sign-in and allowance when the panel is visible and the chat is idle. Double-click **Install.command** for that default, or run `sh Install.command --local-only` in the extracted directory to start with local summaries only. With Node on PATH, `node install.mjs` accepts the same flag.
-4. After **Installed and enabled** appears, open a local chat and select **对话时间线** in a new side tab. Search with `/` or type `#4` for turn four. The gear controls background summaries across local chats. Model-based topic grouping is opt-in per chat.
+4. After **Installed and enabled** appears, open a local chat and select **对话时间线** in a new side tab. Search with `/` or type `#4` for turn four. The gear controls background summaries across local chats. The switch for grouping historical topics stays visible but disabled until you enable the background model. Opt in separately for each chat.
 5. For a custom CLI, prefix the Node commands with `CODEX_BINARY="/absolute/path/to/codex"`. If the panel is missing, check the active Codex profile, reopen the tab and restart the desktop app if needed. Automatic scrolling requires macOS and optional Accessibility access.
 6. A standard installation checks tool isolation in a blank temporary profile, without starting a model turn. Local-only installation skips the check. If you see **Background isolation unconfirmed**, local summaries still work. Update the CLI or select a compatible one. Account and model access are checked separately at runtime.
 7. To upgrade from 0.27.0, close timeline panels, leave the old plugin installed and enabled, and rerun the installer. It migrates installer-managed copies to `timeline@thread-atlas`, copies summaries and preferences, and retains the old data. Existing settings persist. If a marketplace is already registered from another source, update there. To uninstall, use plugin settings or the CLI commands above, removing the marketplace only if dedicated to this plugin. Read the privacy guide for data removal steps before uninstalling.
@@ -178,9 +180,11 @@ For distant turns in a local Mac chat, the timeline uses the built-in User messa
 
 1. Install the complete 0.31.1 release or later on both hosts. Open one local Mac timeline. In settings, check **远程定位助手**. If required, click **去授权**, grant macOS Accessibility access and click **重试**. macOS may ask again after an update.
 2. In a trusted Linux workspace, click a turn. The first verified jump pins the server profile’s public key on this Mac. Further chats under that profile reuse it. Keep the main chat and timeline together in the foreground. Esc cancels a jump.
-3. If the key changes, establish why before proceeding. Choose **核对身份** in the remote settings and confirm only if you trust the change and all four code groups match the Mac dialog. Otherwise cancel and copy the search phrase.
+3. If the key changes, establish why before proceeding. Choose **核对身份** below the warning and confirm only if you trust the change and all four code groups match the Mac dialog. Otherwise cancel and copy the search phrase.
 
-The bundled helper starts with the local Mac plugin by default. No login item is added. Disable the helper or revoke a server on Mac. A revoked profile requires explicit confirmation. On Linux, **断开** deletes the signing key and disables navigation for all Macs until **重新连接**. On Windows and Linux desktops, use the copy icon and paste into Find in the main chat.
+The bundled helper starts with the local Mac plugin by default. No login item is added. You can disable the helper in local settings. Connect to the server in Codex first. Trust applies only to message navigation and grants no server login, file access or command execution rights. On Windows and Linux desktops, use the copy icon and paste into Find in the main chat.
+
+Starting with v0.31.3, open **关于时间线 → 管理定位** in the timeline footer on Mac. In a local chat, revoke a server by its code. A revoked profile requires explicit confirmation. In a remote chat, **断开** deletes the signing key and disables navigation for all Macs until **重新连接**.
 
 For installer-managed copies, close the panels and run `sh Install.command --uninstall` in the extracted folder on each machine. This removes the plugin, dedicated marketplace, helper and pairing data while preserving summaries and preferences. CLI-only removal may leave helper files behind.
 

@@ -39,7 +39,7 @@ const assert=require('node:assert/strict');
     await page.goto('https://test.invalid/atlas');
     let tamper=false;
     await page.exposeFunction('assistant',async args=>args.settings ?
-      {values:defaults,schedules,enabled:false,release:{platform:'linux'},assistant:await identity.status()}
+      {values:defaults,schedules,enabled:false,titleAccess:false,release:{platform:'linux'},assistant:await identity.status()}
       :identity.action(args.assistant));
     await page.exposeFunction('locate',async args=>{
       assert.equal(args.navigator,true);
@@ -205,6 +205,14 @@ const assert=require('node:assert/strict');
       assert.equal(await y(),before);
       assert.deepEqual((await manager.status()).trusted,[original]);
       await frame.locator('#reviewSettings').click({timeout:3000});
+      await frame.locator('#titleAccess').waitFor({state:'visible',timeout:3000});
+      assert.ok(await frame.locator('#titleAccess').isDisabled());
+      assert.ok(await frame.locator('#assistantInfo').isHidden());
+      await frame.locator('#modelEnabled').check();
+      assert.ok(await frame.locator('#titleAccess').isEnabled());
+      assert.ok(!await frame.locator('#titleAccess').isChecked());
+      await frame.locator('#closeSettings').click();
+      await frame.locator('.jumpResult .retryJump').filter({hasText:'核对身份'}).first().click({timeout:3000});
       await frame.locator('#assistantBody').getByText('核对身份',{exact:true}).click({timeout:3000});
       await frame.getByText('已取消连接。',{exact:true}).waitFor({timeout:5000});
       await frame.locator('#closeSettings').click();

@@ -235,6 +235,8 @@
   #guide{clear:both;display:grid;grid-template-columns:max-content 1fr;gap:7px 12px;margin:8px 0 0;line-height:1.65}
   #guide dt{color:var(--ink);font-weight:500}
   #guide dd{margin:0;text-wrap:balance}
+  #manageNavigation{color:var(--focus);padding:1px 5px;border-radius:6px;white-space:nowrap}
+  #manageNavigation:hover{background:var(--hover)}
   @media(hover:hover) and (pointer:fine){
     .single[aria-expanded=false] .more{opacity:.42}
     .card:is(:hover,:focus-within) .single .more{opacity:.95}
@@ -355,6 +357,8 @@
   :is(#modelEnabled,#titleAccess):focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   :is(#modelEnabled,#titleAccess):checked{background-color:var(--accent)}
   :is(#modelEnabled,#titleAccess):checked::before{transform:translateX(13px)}
+  #topicChoice:has(:disabled){color:var(--sub);cursor:default}
+  #titleAccess:disabled{opacity:.45;cursor:not-allowed}
   #reviewDialog fieldset{padding:0;margin:17px 0 0;border:0;min-inline-size:0}
   #reviewDialog legend{padding:0;margin-bottom:7px;font-weight:550}
   #reviewDialog .choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:var(--wash);padding:3px;border-radius:10px;gap:2px}
@@ -511,7 +515,7 @@ SOFTWARE.
       <dt>浏览</dt><dd>点标题展开详情，点右上角的列表图标只看标题。</dd>
       <dt>概览</dt><dd>点主题查看相关问题，点搜索框下方的主题名取消筛选。点「会话概览」收起或展开。</dd>
       <dt>查找</dt><dd>按 / 搜索，输入 #4 查第 4 轮，点右侧图标筛选。</dd>
-      <dt>定位</dt><dd id="locateHelp">点轮次跳到主对话。多轮合并时，先选具体轮次。</dd>
+      <dt>定位</dt><dd><span id="locateHelp">点轮次跳到主对话。多轮合并时，先选具体轮次。</span><button id="manageNavigation" type="button" hidden>管理定位</button></dd>
       <dt>复制</dt><dd>展开后可复制单条摘要，在底部可批量复制。</dd>
       <dt>刷新</dt><dd>点右上角的刷新图标查看最新记录。</dd>
       <dt>快捷键</dt><dd>用 ↑ ↓ 切换，回车展开，Esc 收起或清空搜索。</dd>
@@ -657,8 +661,12 @@ const gear=$('#reviewSettings'), saveSettings=$('#saveSettings'), resetSettings=
 const scope=$('#settingsScope'), settingsError=$('#settingsError');
 const modelEnabled=$('#modelEnabled');
 const titleAccess=$('#titleAccess');
+const accessHelp=$('#accessHelp'),accessDisclosure=accessHelp.textContent;
 function describeMode() {
-  $('#accessBox').hidden=!modelEnabled.checked || typeof options?.titleAccess!=='boolean';
+  $('#accessBox').hidden=typeof options?.titleAccess!=='boolean';
+  titleAccess.disabled=!modelEnabled.checked || $('#accessBox').hidden;
+  accessHelp.textContent=modelEnabled.checked ? accessDisclosure
+    : '当前只在本机归类。开启「使用后台模型」后，可单独设置本会话。';
   scope.textContent=(modelEnabled.checked
     ? '仅在面板可见、对话空闲时，用当前账号额度提炼问答。'
     : '关闭后只在本地归纳，不消耗后台模型额度。')+'设置适用于本机所有会话，保留已有摘要。';
@@ -714,11 +722,15 @@ function drawSettings(values) {
 const settingsCall=settings=>tool('timeline_refresh',{settings,panelBuild:currentBuild()});
 const assistantInfo=$('#assistantInfo'),assistantBody=$('#assistantBody'),assistantMessage=$('#assistantMessage');
 const assistantCall=(action,params={})=>tool('timeline_refresh',{assistant:{action,...params},panelBuild:currentBuild()});
-let pairingBusy=false,assistantTimer;
+let pairingBusy=false,assistantTimer,managingNavigation=false;
 function assistantView(info) {
-  assistantInfo.hidden=!info || !/Mac/i.test(navigator.platform);
-  if (assistantInfo.hidden || pairingBusy) return;
-  const mac=info.platform==='darwin';
+  const mac=info?.platform==='darwin';
+  assistantInfo.hidden=!/Mac/i.test(navigator.platform) || !(mac || (managingNavigation && info?.platform==='linux'));
+  if (assistantInfo.hidden) {
+    assistantBody.replaceChildren();
+    return;
+  }
+  if (pairingBusy) return;
   const head=el('div','versionRow'),buttons=el('div','versionRow');
   head.append(el('h3','',mac?'远程定位助手':'在 Mac 上定位'),buttons);
   assistantBody.replaceChildren(head);
@@ -747,7 +759,7 @@ function assistantView(info) {
   }
   const messages={
     off:'开启后随本地时间线运行。连接 Linux 会话时，可直接点轮次跳转。',
-    starting:'正在启动…',ready:'已就绪。在远程会话点轮次即可跳转，首次成功后自动记住服务器。',
+    starting:'正在启动…',ready:'已就绪。在远程会话中点轮次即可跳转。',
     shared:'已在另一个本地时间线进程中运行。',recovering:'正在恢复连接…',
     permission:'需要辅助功能权限。授权后点「重试」。',failed:'助手启动失败，请重试。',
     'codex-inactive':'没有检测到 Codex 桌面窗口。',incompatible:'缺少兼容的助手，请从完整安装包更新。'
@@ -758,7 +770,7 @@ function assistantView(info) {
     action('关闭','disable');
   } else action('开启','enable',true);
   assistantBody.append(el('p','',messages[info.state] || messages.failed));
-  if (info.trusted?.length) {
+  if (managingNavigation && info.trusted?.length) {
     const devices=el('div','devices');
     devices.append(el('small','','已信任的服务器'));
     for (const code of info.trusted) {
@@ -921,7 +933,10 @@ versionAction.onclick=async event=>{
       updateNotice(error.message || '检查失败，请稍后重试。','error');
     }
   } finally {
-    if (installing) for (const control of form.elements) control.disabled=false;
+    if (installing) {
+      for (const control of form.elements) control.disabled=false;
+      describeMode();
+    }
     checking=installing=false;
     if (applied) offer=null;
     updateAction();
@@ -953,8 +968,16 @@ function cancelFirstRead() {
 document.addEventListener('pointerdown',e=>{
   if (!gear.contains(e.target)) cancelFirstRead();
 },{signal});
-gear.onclick=async()=>{
+gear.onclick=()=>openSettings();
+$('#manageNavigation').onclick=()=>openSettings(true);
+async function openSettings(manage=false) {
   if (reviewDialog.open || saving || installing || gear.hasAttribute('aria-busy')) return;
+  managingNavigation=manage;
+  const showDialog=()=>{
+    reviewDialog.showModal();
+    if (manage && !assistantInfo.hidden) assistantInfo.scrollIntoView({block:'nearest'});
+    else reviewDialog.scrollTop=0;
+  };
   $('#modelNotice').hidden=true;
   const ticket=++opening, cached=cachedOptions;
   assistantMessage.textContent='';
@@ -968,7 +991,7 @@ gear.onclick=async()=>{
   // responsive to cancellation. Later opens render the last confirmed form.
   if (cached) {
     populateSettings(cached);
-    reviewDialog.showModal();
+    showDialog();
   } else gear.setAttribute('aria-busy','true');
   const current=()=>opening===ticket && !signal.aborted && (!cached || reviewDialog.open);
   try {
@@ -982,18 +1005,18 @@ gear.onclick=async()=>{
     assistantView(data.assistant);
     if (!edited && (!cached || cached.enabled!==data.enabled || cached.titleAccess!==data.titleAccess ||
         Object.keys(data.values).some(k=>data.values[k]!==cached.values[k]))) populateSettings(data);
-    if (!cached) reviewDialog.showModal();
+    if (!cached) showDialog();
   } catch(error) {
     if (!current()) return;
     settingsFailure(error);
     if (!cached) {
       resetSettings.disabled=saveSettings.disabled=true;
-      reviewDialog.showModal();
+      showDialog();
     }
   } finally {
     if (ticket===opening) gear.removeAttribute('aria-busy');
   }
-};
+}
 form.oninput=()=>{edited=true;};
 resetSettings.onclick=()=>{edited=true;drawSettings(options.defaults);};
 $('#closeSettings').onclick=$('#cancelSettings').onclick=()=>reviewDialog.close();
@@ -1022,7 +1045,7 @@ form.onsubmit=async e=>{
   try {
     const switching=modelEnabled.checked!==options.enabled;
     const share=modelEnabled.checked && titleAccess.checked;
-    const changedAccess=typeof options.titleAccess==='boolean' && share!==options.titleAccess;
+    const changedAccess=typeof options.titleAccess==='boolean' && (switching || modelEnabled.checked) && share!==options.titleAccess;
     const result=await settingsCall({values,previous:options.values,
       ...(changedAccess && {titleAccess:share,previousAccess:options.titleAccess}),
       ...(switching && {enabled:modelEnabled.checked,previousEnabled:options.enabled})});
@@ -1037,6 +1060,7 @@ form.onsubmit=async e=>{
   } catch(error) { settingsFailure(error); }
   finally {
     for (const control of form.elements) control.disabled=false;
+    describeMode();
     saveSettings.textContent='保存';
     saving=false;
     updateAction();
@@ -1368,7 +1392,7 @@ async function jumpToRound(link,trigger,getBox,retrying,event) {
     const verify=['revoked','identity-changed'].includes(status);
     const retry=jumpAction('retryJump','retry',verify?'核对身份':status==='history-loading' && response.near ? '继续定位' : status==='page-limit'?'继续查找':'重试');
     retry.onclick=e=>{
-      if (verify) {gear.click();return;}
+      if (verify) {openSettings(true);return;}
       const button=item || trigger;
       button.focus({preventScroll:true});
       jumpToRound(link,button,()=>box,result,e);
@@ -2402,8 +2426,9 @@ function show(data,force=false) {
   }
   const firstContent = !snapshot?.total && data.total;
   snapshot = data;
-  if (!preview) $('#locateHelp').textContent=data.navigation==='navigator'
-    ? '点轮次在 Mac 上定位，首次成功后自动记住服务器。保持主对话在前台，按 Esc 可停止。'
+  $('#manageNavigation').hidden=!!preview || !/Mac/i.test(navigator.platform);
+  if (!preview) $('#locateHelp').textContent=remoteNavigator()
+    ? '点轮次跳到主对话。保持主对话在前台，按 Esc 可停止。'
     : searchOnly()
     ? '插件在 Linux 上运行，无法直接滚动桌面主对话。点轮次复制定位词。'+findHint
     : '点轮次跳到主对话。加载更早的消息时会等待并继续。可点另一轮换目标，或在时间线内按 Esc 停止。';
