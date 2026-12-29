@@ -88,17 +88,32 @@ jobs:
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "build=yes" >> "$GITHUB_OUTPUT"
           fi
-      - name: Test, package and verify
+      - name: Run the plugin test suite on macOS
         if: steps.pending.outputs.build
         run: |
           set -euo pipefail
-          npm test
-          rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          cargo test --manifest-path navigator/Cargo.toml --locked --offline
+          if ! npm test 2>&1 | tee "$RUNNER_TEMP/plugin-tests.log"; then
+            grep -E '^(✖|not ok) ' "$RUNNER_TEMP/plugin-tests.log" | head -5 | sed 's/^/::error::/' || true
+            exit 1
+          fi
+      - name: Prepare both macOS Rust targets
+        if: steps.pending.outputs.build
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Test the native navigator
+        if: steps.pending.outputs.build
+        run: cargo test --manifest-path navigator/Cargo.toml --locked --offline
+      - name: Build and check both signed Mac helpers
+        if: steps.pending.outputs.build
+        run: |
+          set -euo pipefail
           ATLAS_TARGET=aarch64-apple-darwin navigator/macos/build.sh --release
           ATLAS_TARGET=x86_64-apple-darwin navigator/macos/build.sh --release
           codesign --verify --strict navigator/build/atlas-navigator-arm64
           codesign --verify --strict navigator/build/atlas-navigator-x86_64
+      - name: Package and verify the installer and Linux update
+        if: steps.pending.outputs.build
+        run: |
+          set -euo pipefail
           npm run release -- --require-navigator
           cd dist
           shasum -a 256 -c thread-atlas.zip.sha256
