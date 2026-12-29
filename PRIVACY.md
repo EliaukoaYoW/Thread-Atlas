@@ -7,7 +7,7 @@
   <a href="#english"><img alt="English" src="docs/buttons/language-zh.svg" height="36"></a>
 </p>
 
-**先做选择。** 全新安装默认开启后台摘要。若会话涉及客户资料、内部代码或其他不适合交给模型的内容，首次安装就用 `sh Install.command --local-only`。已安装用户可在齿轮中关闭「使用后台模型」并保存，或运行 `node background.mjs disable`。这会阻止新的自动模型任务，已有摘要保留，已发出的请求无法撤回。此开关不控制 Codex 主对话本身。
+**先做选择。** 全新安装默认开启后台摘要。若会话涉及客户资料、内部代码或其他不适合交给模型的内容，首次安装就用 `sh Install.command --local-only`。已安装用户可在齿轮中关闭「使用后台模型」并保存，或运行 `node background.mjs disable`。这会阻止面板发起新的模型任务，已有摘要保留，已发出的请求无法撤回。此开关不控制 Codex 主对话本身。
 
 ## 哪些数据会离开本机
 
@@ -17,7 +17,11 @@
 | 查看时间线、搜索、筛选、复制、手动刷新、空闲检查 | 在本机读取当前会话、索引和摘要。刷新可能为之后的调度发现新任务。 | 操作本身不调用模型 |
 | 自动整理问答，默认开启 | 面板可见且对话空闲时，通过本机 Codex 把每批 1–3 轮问答摘录、轮号和必要的前一轮简短上下文交给 OpenAI 模型。分批处理可逐步覆盖更早的内容。 | 使用已登录 ChatGPT 账号额度 |
 | 「用模型整理本会话的历史主题」，按会话单独开启，默认关闭 | 开启后，摘要任务可附带先前主题和标题示例。另有目录整理任务，每批最多 48 个问题的标题、编号、已有主题，加上历史主题目录和代表标题。目录任务不附原始回答。 | 可能增加输入和调用次数 |
-| 主动在主对话要求重新提炼或补齐 | 通过主对话发送请求，可能提供所选轮次的问答资料。 | 即使后台关闭，主动请求也会使用对话额度 |
+| 点击「重新提炼」 | 通过独立临时会话发送所选问题各轮的脱敏摘录。只用这张卡片包含的轮次，跳过穿插的其他问题。单次最多 48 轮，问题、回答正文总预算分别为 6,000 和 18,000 个 UTF-16 单位。 | 使用深入档，计入账号额度 |
+| 点击「补齐历史摘要」 | 在后台分批处理点击时缺少摘要的问答，每批最多 3 轮，按自动摘要的规则提供必要上下文。已保存的摘要保留。 | 按后台设置使用账号额度 |
+| 用户自己在主对话要求重新提炼或补齐 | 通过主对话发送请求，可能提供所选轮次的问答资料。 | 即使后台关闭，主动请求也会使用对话额度 |
+
+面板操作不会在主对话追加消息。每次只处理一个批次，优先处理重新提炼，再补齐历史、整理近期问答，最后按授权整理主题。主动点击可以跳过首批空闲等待，仍遵守批次间隔和失败退避。取消、隐藏面板或关闭后台模型会停止相应任务，已发送的摘录和产生的用量无法撤回。已保存的批次不会回滚。
 
 插件没有自建的上传服务或使用统计。后台使用本机 Codex App Server <a href="https://learn.chatgpt.com/docs/app-server"><img alt="App Server" src="docs/buttons/external.svg" height="15"></a> 和现有 ChatGPT 登录，无需另填 API Key。当前后台任务请求的模型为 `gpt-6.1-sol`，取决于账号可用性。插件不直接读取账号密钥。自动任务使用独立的临时会话，检查登录方式、默认服务提供方、只读环境和工具隔离，确认后才提交摘录。若条件不满足，保留本地归纳。模型服务的数据处理仍取决于使用的账号和组织设置。
 
@@ -88,10 +92,11 @@ codex mcp list --json | node -e 'const servers=JSON.parse(require("node:fs").rea
 
 **Update checks are manual.** The machine running the plugin requests public release metadata from GitHub. It downloads the selected archive and checksum only after you confirm the update. GitHub receives the source IP and routine request metadata. These requests include no chat content, thread IDs, local paths or account credentials and use no model allowance.
 
-**Background summaries are on for new installations.** For local processing from the start, run `sh Install.command --local-only`. To stop new automatic requests later, turn off **使用后台模型** in the gear menu and save, or run `node background.mjs disable`. Existing summaries remain. The switch cannot retract submitted requests or control the main Codex conversation.
+**Background summaries are on for new installations.** For local processing from the start, run `sh Install.command --local-only`. To stop new model requests from the panel, turn off **使用后台模型** in the gear menu and save, or run `node background.mjs disable`. Existing summaries remain. The switch cannot retract submitted requests or control the main Codex conversation.
 
 - **Local access.** The plugin reads messages, timestamps and status from the active local Codex session. It stores summaries, turn references, fingerprints, topic assignments, preferences and scheduling data. It does not keep a second full transcript. Titles and summaries can still contain private text. Browsing, search, refresh and idle checks do not themselves call a model. A visible panel can schedule work after a refresh.
 - **Model processing.** While the panel is visible and the conversation is idle, a separate temporary Codex session can send excerpts from 1–3 turns, turn numbers and brief preceding context to OpenAI using your ChatGPT login. The worker requests `gpt-6.1-sol` subject to account availability and checks provider and isolation settings before sending excerpts. No separate API key is needed. No plugin-operated analytics or upload service is used. Your account and organization settings govern the provider's processing.
+- **Panel actions.** Rewriting one summary uses deep mode and only the turns belonging to that card. A request covers up to 48 turns with combined question and answer excerpt budgets of 6,000 and 18,000 UTF-16 units. Filling gaps covers the missing turns at the time of the click, up to three per batch. Both actions use the background switch, shared rate limits and account allowance. They can skip the initial idle delay when the chat is idle. Neither posts to the main chat. Cancelling or hiding the panel stops remaining work. Completed batches stay saved.
 - **Optional topics.** Model grouping of historical topics is off by default, per chat. Enabling it allows earlier topic and title examples in the summary context, and separate requests with up to 48 issue titles, IDs and topics plus a catalogue with example titles. These may use additional allowance. Manual requests in the main chat can use allowance even when automatic processing is off.
 - **Sensitive data.** Background summaries may include short code blocks and selected test results, errors and timings from longer blocks. The plugin omits raw images, tries to skip recognized secrets and filters links, some paths and email addresses. Descriptions of images and private text may remain. Use local mode for sensitive conversations.
 - **Usage.** The tables above give question and answer excerpt budgets in UTF-16 units and rolling batch thresholds. Balanced mode targets 480 and 1,600 units per turn. Normal scheduling waits 15 seconds of idle time and ordinarily spaces starts by at least 90 seconds. At 8 starts per hour or 36 per day the interval increases to 8 or 15 minutes respectively. These slowdowns are shared across panels and do not cap usage. Token counts also depend on context, prompts, output, reasoning and retries.

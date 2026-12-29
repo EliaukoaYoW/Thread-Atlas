@@ -81,6 +81,7 @@ These examples use sample conversations. Click any image to open it at full size
 ## Before you install
 
 - Use **Codex desktop** with local chats, plugins and side panels. The installer looks for a compatible CLI and Node.js 20.3+. Only macOS has been tested.
+- **Refine a summary or fill gaps** directly in the sidebar. Both actions use your background model allowance without adding messages to your chat. You can cancel them, and a failed rewrite leaves the original summary intact.
 - **Summaries and turn references** stay on the machine running the plugin. Model grouping of historical topics is opt-in per chat.
 - **Jump to a turn on Mac.** Connect to a trusted Linux host in Codex first. Install v0.31.1 or later on both machines, open a local Mac timeline and grant Accessibility access. Your Mac remembers the server after the first successful jump. A changed key or revoked trust requires confirmation. On Windows, copy a search phrase to find the turn manually.
 

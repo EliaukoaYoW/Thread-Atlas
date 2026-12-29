@@ -89,6 +89,8 @@ const tools = [
     annotations: {readOnlyHint:false,destructiveHint:false,openWorldHint:true},
     inputSchema: object({ revision: { type: 'string' }, force: {type:'boolean'},
       review:{type:'boolean'}, panelBuild:{type:'string',maxLength:96},
+      task:object({action:{type:'string',enum:['refine','fill','cancel']},
+        key:{type:'string',pattern:'^[a-f0-9]{24}$'},start:number},['action','key']),
       overviewCollapsed:{type:'boolean'}, confirmOverview:{type:'boolean'},
       assistant:object({action:{type:'string',enum:['status','enable','disable','retry','permission','forget','connect','confirm','disconnect']},
         publicKey:{type:'string',pattern:'^[a-f0-9]{64}$'},code:{type:'string',maxLength:19}},['action']),
@@ -187,6 +189,26 @@ async function call({ name, arguments: args = {}, _meta },view) {
   // Never acknowledge an operation sent by an outdated panel as a successful refresh.
   if (name==='timeline_refresh' && Object.keys(args).some(k=>!Object.hasOwn(tool.inputSchema.properties,k)))
     throw Error('面板已更新，请刷新时间线。');
+  if (name==='timeline_refresh' && Object.hasOwn(args,'task')) {
+    const {task,watch,revision,panelBuild}=args;
+    const token=s=>typeof s==='string' && /^[a-f0-9]{24}$/.test(s);
+    if (view.stale || panelBuild!==view.build || Object.keys(args).length!==4 || !token(watch) ||
+        !token(task?.key) || !['refine','fill','cancel'].includes(task.action) ||
+        !Object.keys(task).every(k=>['action','key','start'].includes(k)) ||
+        (task.action==='refine' ? !Number.isSafeInteger(task.start) || task.start<1 : 'start' in task) ||
+        typeof revision!=='string') throw Error('请刷新时间线后再操作。');
+    if (task.action==='cancel')
+      return panel('已核对任务状态。',{tasks:scheduler.request({id,watch,task})});
+    if (!await enabled()) throw Error('请先在时间线设置中开启后台模型。');
+    const turns=await read(id);
+    const source=await sources(id),prefs=await preferences();
+    if (revision!==viewRevision(turns,source,prefs,await navigationMode(id)))
+      throw Error('会话已变化，请刷新后重试。');
+    const tasks=scheduler.request({id,watch,task,turns,source,preferences:prefs});
+    reviewOwner={id,token:watch};
+    sleep.clear();
+    return panel('已加入后台整理。',{tasks});
+  }
   if (name==='timeline_refresh' && Object.hasOwn(args,'assistant')) {
     const target=identity || local();
     if (!target || view.stale || args.panelBuild!==view.build || Object.keys(args).length!==2 ||
@@ -321,36 +343,40 @@ async function call({ name, arguments: args = {}, _meta },view) {
   }
 }
 
+const navigationMode=async id=>searchOnly && (await canNavigate(id) ? 'navigator' : 'search');
+const viewRevision=(turns,source,prefs,navigation)=>fingerprint(['groups-v16',revisionOf(turns),source,prefs.grouping,
+  ...(navigation ? [navigation] : [])]);
+
 async function timeline(id,turns,args,{auto,compatible,slot,busy,force}) {
   let source = await sources(id);
   // Invalidate an old grouping once, not on each compatible plugin update.
   const prefs=await preferences();
-  const navigation=searchOnly && (await canNavigate(id) ? 'navigator' : 'search');
-  const versionOf=()=>fingerprint(['groups-v15',revisionOf(turns),source,prefs.grouping,
-    ...(navigation ? [navigation] : [])]);
+  const navigation=await navigationMode(id);
+  const versionOf=()=>viewRevision(turns,source,prefs,navigation);
   let revision=versionOf();
   let review,showDefault;
   if (auto) {
-    reviewOwner=compatible && args.watch ? {id,token:args.watch} : undefined;
+    if (!scheduler.occupied(id,args.watch)) reviewOwner=compatible && args.watch ? {id,token:args.watch} : undefined;
     if (compatible && await enabled(()=>{showDefault=true;})) {
-      review=await scheduler.pulse({id,revision,turns,source,allow:args.review,preferences:prefs});
+      review=await scheduler.pulse({id,watch:args.watch,revision,turns,source,allow:args.review,preferences:prefs});
       if (review==='saved') {
         source=await sources(id);
         revision=versionOf();
       }
     } else scheduler.stop();
   }
+  const progress=auto && compatible && args.watch ? {tasks:scheduler.status(id,args.watch)} : {};
   const unchanged=!force && args.revision===revision;
   const due=review===undefined || review==='paused' ? Infinity : scheduler.deadline(id,revision);
   const sleepMs=await sleep.enter(slot,{revision,allow:args.review,review,due:unchanged ? due : 0});
-  if (unchanged) return panel('无需更新。', { unchanged:true,review,showDefault,sleepMs,busy,
+  if (unchanged) return panel('无需更新。', { unchanged:true,review,showDefault,sleepMs,busy,...progress,
     ...(args.confirmOverview===true && {overviewCollapsed:await readCollapse(id)}) });
   const index = coverage(turns,source);
   const entries = entriesFor(turns,index,prefs.grouping);
   for (const entry of entries) entry.links = references(id,turns,entry.start,entry.end,entry.rounds);
   const topics=topicsFor(entries.filter(note=>!note.links.some(({round})=>turns[round-1]?.index?.sensitive)));
   return panel('当前会话共 ' + turns.length + ' 轮，归为 ' + entries.length + ' 个问题。', {
-    entries, revision, total:turns.length, missing:index.missing.length,review,showDefault,busy,grouping:prefs.grouping,
+    entries, revision, total:turns.length, missing:index.missing.length,review,showDefault,busy,grouping:prefs.grouping,...progress,
     ...(navigation && {navigation}),
     ...(topics.length && {topics,overviewCollapsed:await readCollapse(id)})
   });

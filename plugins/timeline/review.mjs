@@ -1,11 +1,12 @@
 import { confirmedChange, recoveredReason, supportedReason } from './decision.mjs';
 import { adoption, remedy } from './continuity.mjs';
 import { priorCatalogue, resolveReference } from './directory.mjs';
-import { headline } from './title.mjs';
-import { historyQuestion, fullTurn, turnSignature, fingerprint } from './turn-data.mjs';
-import { clip } from './summary.mjs';
-import { unsafe, skipRecording, methodScore, resolveStatus, measurements } from './semantics.mjs';
-import { saveRows } from './backfill.mjs';
+import { headline, titleIssue } from './title.mjs';
+import { historyQuestion, fullTurn, turnSignature, fingerprint, members, revisionOf } from './turn-data.mjs';
+import { clip, entriesFor, states } from './summary.mjs';
+import { unsafe, skipRecording, methodScore, resolveStatus, measurements, readSemantics } from './semantics.mjs';
+import { saveRows, notesPath } from './backfill.mjs';
+import { writeData } from './automatic.mjs';
 import { defaults, qualityLevels } from './preferences.mjs';
 
 const facts=[
@@ -35,14 +36,13 @@ export function selectRounds(turns,index,now,excluded=new Set()) {
       /(?:放弃|撤销|弃用|回滚|不再使用|改用).{0,50}(?:因为|导致|为了)|(?:因为|由于).{0,50}(?:改用|放弃|撤销|回滚)/.test(a) ||
       (round>turns.length-2 && (/^(?:这个|那个|上一个|刚才的|照你|按你|就按|那就|按此|照此|你说的|我觉得你)/.test(t.question) ||
         /^(?:待确认|觉得|认为|同时发现|非常赞同|这个|那个)|需不需要|是不是/.test(headline([t]))));
-    if (!urgent && round>turns.length-2) {
-      const until=(t.completedAt || Date.parse(t.time))+delay;
-      if (until>now) { next=Math.min(next,until); continue; }
-    }
+    const until=(t.completedAt || Date.parse(t.time))+delay;
+    const recent=round>turns.length-2 && until>now;
+    if (!urgent && recent) { next=Math.min(next,until); continue; }
     oldest??=round;
     eligible++;
     // A noisy wall of text alone cannot outrank a short, evidenced decision.
-    const score=(urgent ? 30 : 0)+signals*4 + Number(a.length>=100) + Number(a.length>=360)
+    const score=(recent ? 0 : 100)+(urgent ? 30 : 0)+signals*4 + Number(a.length>=100) + Number(a.length>=360)
       + Number(/修复|为什么|如何选|怎么解决|如何解决|排查|怎么做|复测|评审|改进|取舍/.test(t.question))
       + Math.min(3,Math.floor((turns.length-round)/8));
     const pos=best.findIndex(b=>b.score<score);
@@ -126,6 +126,51 @@ export function reviewRows(turns,index,rounds,quality=defaults.quality,skipInval
 }
 
 export const jobKeys=(id,turns,rounds)=>rounds.map(n=>fingerprint([id,n,turnSignature(turns[n-1])]));
+
+// Resolve the card on the server. A start number is never authority to read
+// the interval through its end: unrelated questions can be interleaved.
+export function refinementPlan(turns,index,start,grouping) {
+  const card=entriesFor(turns,index,grouping).find(e=>e.start===start);
+  if (!card) throw Error('这条摘要已变化，请刷新后重试。');
+  const rounds=members(card);
+  if (rounds.length>48) throw Error('这条摘要超过单次提炼范围，已保留原摘要。');
+  const subset=rounds.map(n=>turns[n-1]);
+  const signature='v2-'+revisionOf(subset);
+  const digest=fingerprint([rounds,signature,card,grouping]);
+  // Every member gets space, with a fixed combined text budget for long cards.
+  const limits={question:Math.min(800,Math.floor(6000/rounds.length)),
+    answer:Math.min(2600,Math.floor(18000/rounds.length))};
+  const rows=subset.map((t,i)=>{
+    if (t.pending || t.aborted!==false || t.index?.sensitive || skipRecording(t.question) ||
+        unsafe.test(t.question) || unsafe.test(t.answer))
+      throw Error('包含未完成或受保护的轮次，已保留原摘要。');
+    const row={round:rounds[i],...extract(t,limits)};
+    if (!row.answer || unsafe.test(JSON.stringify(row))) throw Error('没有可安全提炼的摘录。');
+    return row;
+  });
+  return {rounds,signature,digest,payload:{round:start,turns:rows}};
+}
+
+export async function commitRefinement(id,turns,source,index,job) {
+  const plan=refinementPlan(turns,index,job.start,job.grouping);
+  const {rounds,signature,payload}=plan;
+  const result=job.notes?.[0];
+  const proof=typeof result?.evidence==='string' && payload.turns.findLast(t=>compact(t.answer).includes(compact(result.evidence)));
+  if (plan.digest!==job.digest || !Array.isArray(job.notes) || job.notes.length!==1 || !proof ||
+      result?.continues!==false || !states.includes(result.state) || ['已中断','进行中'].includes(result.state) ||
+      titleIssue(result.question,rounds.map(n=>turns[n-1])) ||
+      (result.state==='已验证' && proof!==payload.turns.at(-1)))
+    throw Error('未能核对整条摘要。');
+  // Never concatenate excerpts to manufacture a continuous quote. The final
+  // outcome and the earlier trade-off can be grounded in different answers.
+  const note=checkReviewNote({...proof,round:job.start},result,payload.turns);
+  const saved=source.saved.filter(n=>!rounds.some(r=>n.rounds ? n.rounds.includes(r) : r>=n.start && r<=n.end));
+  const end=rounds.at(-1);
+  saved.push({start:job.start,end,...(end-job.start+1!==rounds.length && {rounds}),
+    question:note.question,...readSemantics(note),state:note.state,signature,
+    ...(note.rationale && {checkedReason:true})});
+  await writeData(notesPath(id),saved);
+}
 const compact=s=>s.replace(/\s+/g,'');
 const retest=/^(?:在.{1,14}?(?:上|端)|仅|已|对.{1,16}进行|重新|再次)*(?:复测|验证|测试|回归|重测)/;
 const progress=/^(?:本次|已经|已)?(?:完成|处理|修复|更新|解决|测试通过|发布|上线)(?:了|该|本次|这个|问题|功能|代码|任务|工作|修复|修改|优化|更新|改动|测试|版本|[。！!.\s])*$/;
@@ -136,11 +181,11 @@ function supportedChange(r,quote,text,action) {
       ![r.question,r.answer].some(s=>s && compact(s).includes(compact(quote)))) return false;
   return confirmedChange(r.answer,r.question,quote,text,action);
 }
-export function checkReviewNote(r,note) {
+export function checkReviewNote(r,note,evidenceRows=[r]) {
   const {evidence,changeEvidence,...n}=note;
   // An unsupported rationale should not cost a retry or overwrite a sound result.
   if (n.evolution) {
-    const change=supportedChange(r,changeEvidence,n.evolution,n.action);
+    const change=evidenceRows.map(row=>supportedChange(row,changeEvidence,n.evolution,n.action)).find(Boolean);
     if (change) n.evolution=change;
     else delete n.evolution;
   }
@@ -160,9 +205,9 @@ export function checkReviewNote(r,note) {
   const checked=resolveStatus(n,{...r,evidence});
   if (checked.continues && checked.state==='已验证' && retest.test(checked.action) && !/改用|改为|修复|替换|新增/.test(checked.action))
     checked.action='';
-  if (checked.rationale && !supportedReason(checked.action,checked.rationale,r.answer,r.question)) delete checked.rationale;
+  if (checked.rationale && !evidenceRows.some(row=>supportedReason(checked.action,checked.rationale,row.answer,row.question))) delete checked.rationale;
   if (!checked.rationale && checked.action && checked.state!=='仅建议') {
-    const reason=recoveredReason(checked.action,r.answer,r.question);
+    const reason=evidenceRows.map(row=>recoveredReason(checked.action,row.answer,row.question)).findLast(Boolean);
     if (reason && (!n.rationale || n.rationale.includes(reason))) checked.rationale=reason;
   }
   return checked;

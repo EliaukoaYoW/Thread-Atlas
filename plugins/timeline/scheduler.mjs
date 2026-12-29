@@ -4,7 +4,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { data, loadData, writeData } from './automatic.mjs';
 import { bindDirectory, planDirectory } from './directory.mjs';
 import { coverage, directoryPath } from './backfill.mjs';
-import { selectRounds, reviewRows, jobKeys, commitReview } from './review.mjs';
+import { selectRounds, reviewRows, jobKeys, commitReview, refinementPlan, commitRefinement } from './review.mjs';
 import { fingerprint } from './turn-data.mjs';
 import { reviewWithCodex } from './review-worker.mjs';
 import { defaults, schedules } from './preferences.mjs';
@@ -66,7 +66,7 @@ function nextStart(history,rate) {
   return next;
 }
 
-export async function reserve(dir,now,id,turns,index,frequency=defaults.frequency,directory) {
+export async function reserve(dir,now,id,turns,index,frequency=defaults.frequency,directory,task) {
   return ledger(dir,now,history=>{
     const next=nextStart(history,schedules[frequency]);
     if (next>now) return {result:{next,limited:true}};
@@ -82,7 +82,17 @@ export async function reserve(dir,now,id,turns,index,frequency=defaults.frequenc
         retryAt=Math.min(retryAt,failed.until);
       }
     }
-    const plan=selectRounds(turns,index,now,excluded);
+    if (task?.action==='refine') {
+      const key=fingerprint(['refine',id,task.digest]);
+      const failed=failures.get(key);
+      if (failed?.until>now) return {result:{next:failed.until,limited:true}};
+      history.push({at:now});
+      return {save:true,result:{at:now,keys:[key],attempts:[1+(failed?.count||0)],
+        rounds:[task.start],retry:!!failed}};
+    }
+    const plan=task?.action==='fill'
+      ? {rounds:index.missing.filter(n=>!excluded.has(n)).slice(0,3),next:retryAt}
+      : selectRounds(turns,index,now,excluded);
     let keys;
     if (!plan.rounds.length) {
       const key=directory?.digest && fingerprint(['topics',id,directory.digest]);
@@ -123,33 +133,106 @@ function start(job,rows,run) {
 }
 
 export function createScheduler({run=reviewWithCodex,clock=Date.now,dir=data}={}) {
-  let current,job,timer;
-  function stop() {
-    clearTimeout(timer);
+  let current,job,timer,owner;
+  // Two bounded, transient intents. No transcript or task queue on disk.
+  // The model runs only from a matching visible panel's heartbeat.
+  const tasks=new Map();
+  const pending=t=>t && !['saved','failed','cancelled'].includes(t.state);
+  function settle(task,state) {
+    task.state=state;
+    delete task.targets;
+  }
+  const nextTask=()=>[tasks.get('refine'),tasks.get('fill')].find(pending);
+  function interrupt() {
     job?.controller.abort();
     job=current=undefined;
   }
-  async function pulse({id,revision,turns,source,allow=true,preferences=defaults}) {
-    const now=clock(), rate=schedules[preferences.frequency];
-    if (!allow || turns.busy || turns.at(-1)?.pending) {
-      stop();
-      return allow?'waiting':'paused';
-    }
-    if (current?.id!==id || current.revision!==revision || current.rate!==rate || now-current.last>lease) {
-      stop();
-      current={id,revision,rate,next:now+rate.idle*1000,status:'waiting'};
-    }
-    current.last=now;
+  function stop() {
+    clearTimeout(timer);
+    interrupt();
+    tasks.clear();
+    owner=undefined;
+  }
+  function renew() {
     clearTimeout(timer);
     timer=setTimeout(stop,lease);
     timer.unref();
+  }
+  function status(id,watch) {
+    if (owner?.id!==id || owner.watch!==watch) return [];
+    return [...tasks.values()].map(({key,action,start,state,count,total,next})=>
+      ({key,action,start,state,count,total,...(state==='limited' && {wait:Math.max(0,next-clock())})}));
+  }
+  const occupied=(id,watch)=>!!nextTask() && owner.id===id && owner.watch!==watch;
+  function request({id,watch,task,turns,source,preferences=defaults}) {
+    const {action,start,key}=task;
+    if (owner && (owner.id!==id || owner.watch!==watch)) {
+      if (action==='cancel') return [];
+      if (nextTask()) throw Error('另一个面板正在整理摘要。');
+      stop();
+    }
+    const known=[...tasks.values()].find(t=>t.key===key);
+    if (action==='cancel') {
+      if (pending(known)) {
+        if (job?.task===known) interrupt();
+        settle(known,'cancelled');
+      }
+      return status(id,watch);
+    }
+    if (known) return status(id,watch);
+    const previous=tasks.get(action);
+    if (pending(previous)) {
+      if (previous.start===start) return status(id,watch);
+      throw Error('请等待当前提炼结束，或先取消。');
+    }
+    const index=coverage(turns,source);
+    const intent={key,action,start,state:'queued',count:0};
+    if (action==='refine') {
+      intent.digest=refinementPlan(turns,index,start,preferences.grouping).digest;
+    } else {
+      if (!index.missing.length) throw Error('没有需要补齐的问答。');
+      intent.total=index.missing.length;
+      // No later turn or replacement at the same offset may join this request.
+      intent.targets=new Map(index.missing.map(n=>[n,jobKeys(id,turns,[n])[0]]));
+    }
+    owner={id,watch};
+    if (current && (current.id!==id || clock()-current.last>lease)) interrupt();
+    tasks.set(action,intent);
+    renew();
+    return status(id,watch);
+  }
+  async function pulse({id,watch,revision,turns,source,allow=true,preferences=defaults}) {
+    const now=clock(), rate=schedules[preferences.frequency];
+    if (occupied(id,watch)) return 'waiting';
+    if (owner && (owner.id!==id || owner.watch!==watch)) stop();
+    if (!allow) { stop(); return 'paused'; }
+    if (current && (current.id!==id || now-current.last>lease)) stop();
+    renew();
+    if (turns.busy || turns.at(-1)?.pending) {
+      // An already dispatched request may have cost allowance. Do not replay it
+      // silently. Queued requests can wait for the user's reply to finish.
+      if (job?.task) settle(job.task,'failed');
+      interrupt();
+      const waiting=nextTask();
+      if (waiting) waiting.state='waiting';
+      return 'waiting';
+    }
+    if (!current || current.revision!==revision || current.rate!==rate) {
+      if (job?.task) settle(job.task,'failed');
+      interrupt();
+      current={id,revision,rate,next:now+rate.idle*1000,status:'waiting'};
+    }
+    current.last=now;
     if (job) {
       if (!job.done) return 'running';
       const done=job;
       job=undefined;
       let accepted=[];
       try {
-        if (done.notes && done.directory) {
+        if (done.notes && done.task?.action==='refine') {
+          await commitRefinement(id,turns,source,coverage(turns,source),done);
+          accepted=done.planned;
+        } else if (done.notes && done.directory) {
           const latest=planDirectory(turns,coverage(turns,source),now,preferences.grouping);
           if (latest?.digest===done.digest) {
             const bindings=bindDirectory(latest,done.notes,now);
@@ -160,25 +243,54 @@ export function createScheduler({run=reviewWithCodex,clock=Date.now,dir=data}={}
           }
         } else if (done.notes) accepted=await commitReview(id,turns,source,coverage(turns,source),done);
       } finally {
+        const t=done.task;
+        if (t) {
+          t.count+=accepted.length;
+          if (t.targets) for (const n of done.planned) t.targets.delete(n);
+          if (!accepted.length) settle(t,'failed');
+          else if (t.targets?.size) t.state='queued';
+          else settle(t,t.targets && t.count<t.total?'failed':'saved');
+        }
         await finish(dir,now,done,accepted);
       }
       if (!accepted.length) return current.status='fallback';
-      stop();
+      current=undefined;
       return 'saved';
     }
-    if (now<current.next) return current.status;
+    const task=nextTask();
+    if (task?.state==='limited' && now<task.next) return 'limited';
+    if (!task && now<current.next) return current.status;
     const index=coverage(turns,source);
-    // Reclassification has lower priority than every eligible summary.
-    // Build it outside the cross-panel budget lock, only on a due idle pulse.
-    const {quality,grouping}=preferences;
-    const directory=selectRounds(turns,index,now).rounds.length ? undefined : planDirectory(turns,index,now,grouping);
-    if (!index.missing.length && !directory?.digest) {
-      current.next=directory?.due??Infinity;
-      return current.status='ready';
+    const {grouping}=preferences;
+    const quality=task?.action==='refine' ? 'deep' : preferences.quality;
+    let refinement,directory;
+    if (task?.action==='refine') {
+      refinement=refinementPlan(turns,index,task.start,grouping);
+      if (refinement.digest!==task.digest) throw Error('摘要范围已变化。');
+    } else if (task) {
+      for (const [n,key] of task.targets) {
+        if (n>turns.length || key!==jobKeys(id,turns,[n])[0]) throw Error('待补齐的轮次已变化。');
+        if (index.covered.has(n)) {
+          task.targets.delete(n);
+          task.count++;
+        }
+      }
+      index.missing=index.missing.filter(n=>task.targets.has(n));
+      if (!index.missing.length) {
+        settle(task,task.count===task.total?'saved':'failed');
+        return 'ready';
+      }
+    } else {
+      // Automatic selection ranks older gaps before routine recent turns.
+      // Reclassification runs last, only with per-thread title consent.
+      if (!selectRounds(turns,index,now).rounds.length) directory=planDirectory(turns,index,now,grouping);
+      if (!index.missing.length && !directory?.digest) {
+        current.next=directory?.due??Infinity;
+        return current.status='ready';
+      }
     }
-    const plan=await reserve(dir,now,id,turns,index,preferences.frequency,directory);
+    const plan=await reserve(dir,now,id,turns,index,preferences.frequency,directory,task);
     if (plan.directory) {
-      // A directory job occupies one retry slot, never a transcript round.
       job={...plan,rounds:['topics'],planned:['topics'],quality,grouping,
         digest:directory.digest,controller:new AbortController()};
       start(job,directory.payload,run);
@@ -186,11 +298,19 @@ export function createScheduler({run=reviewWithCodex,clock=Date.now,dir=data}={}
     }
     if (!plan.rounds?.length) {
       current.next=plan.next;
+      if (task) Object.assign(task,{state:'limited',next:plan.next});
       return current.status=plan.limited?'limited':'ready';
+    }
+    if (task) task.state='running';
+    if (refinement) {
+      job={...plan,planned:plan.rounds,quality,grouping,task,start:task.start,
+        digest:task.digest,controller:new AbortController()};
+      start(job,refinement.payload,run);
+      return 'running';
     }
     const rows=reviewRows(turns,index,plan.rounds,quality,true,grouping);
     const rounds=rows.map(row=>row.round);
-    job={at:plan.at,keys:plan.keys,attempts:plan.attempts,planned:plan.rounds,rounds,retry:plan.retry,quality,grouping,
+    job={at:plan.at,keys:plan.keys,attempts:plan.attempts,planned:plan.rounds,rounds,retry:plan.retry,quality,grouping,task,
       digest:fingerprint([jobKeys(id,turns,rounds),rows]),controller:new AbortController()};
     if (!rows.length) {
       job.done=true;
@@ -200,17 +320,17 @@ export function createScheduler({run=reviewWithCodex,clock=Date.now,dir=data}={}
     return 'running';
   }
   return {
-    stop,
-    get running() { return !!job; },
-    // Idle tickets contain only a deadline. Live jobs still require a
-    // visible heartbeat every 30 seconds, including while awaiting commit.
+    stop,request,status,occupied,
+    get running() { return !!job || !!nextTask(); },
     deadline(id,revision) {
-      if (!job && current?.id===id && current.revision===revision &&
+      if (!job && !nextTask() && current?.id===id && current.revision===revision &&
           ['ready','limited'].includes(current.status)) return current.next;
     },
     async pulse(args) {
+      const task=!job && nextTask();
       try { return await pulse(args); }
       catch {
+        if (task && pending(task)) settle(task,'failed');
         if (current) {
           current.next=clock()+minute;
           current.status='fallback';

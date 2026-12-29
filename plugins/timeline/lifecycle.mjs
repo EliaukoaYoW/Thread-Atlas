@@ -176,8 +176,9 @@ export function groupIssues(turns,{notes,completed},grouping='standard') {
     const round=i+1,t=turns[i],base=manualEnds.get(round), note=base || completed[i];
     if (!base && covered.has(round)) { last=undefined; continue; }
     const numbers=base ? members(base) : [round];
-    // A panel command has its own index, but cannot become the active
-    // development task or erase the identity of the issue just recompiled.
+    // Omit old generated commands from the projection only. Keep transcript
+    // numbering intact for the locator and preserve ordinary user questions.
+    if (!base && /^请用对话时间线(?:仅整理第 [\d、–]+ 轮，保留一个主题。|补齐本会话(?:前\s*\d+\s*轮)?缺少的(?:历史)?摘要，)/.test(t.question.trim())) continue;
     if (!base && !t.pending && !t.aborted && management(t.question) && !optedOut(t.question) &&
         !unsafe.test(t.question) && !unsafe.test(t.answer)) {
       issues.push({numbers});

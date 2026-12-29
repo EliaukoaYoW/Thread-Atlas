@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "timeline",
-  "version": "0.32.2",
+  "version": "0.32.3",
   "description": "时间线将同一问题的多轮讨论归为一条摘要，在侧栏回顾最终采用的方案、取舍理由、验证结果和待跟进事项。在会话概览中选择主题，或输入 #4 查看第 4 轮。新安装默认开启后台摘要。面板可见且对话空闲时，使用当前账号额度提炼问答。历史标题默认在本机归类，可为本会话单独开启模型归类。可在齿轮设置中关闭。\n\nThe sidebar groups related turns into one summary per issue. See which approach you chose and why, what you ruled out, and what’s still open. Filter by topic in the session overview, or type #4 to find the fourth turn. Background summaries are on by default for new installations. While the panel is visible and the chat is idle, selected excerpts are summarized using your Codex allowance. Title grouping runs locally unless enabled for this chat in settings.",
   "extensions": {
     "com.openai": {
