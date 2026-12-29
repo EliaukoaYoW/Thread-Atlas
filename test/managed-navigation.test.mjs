@@ -54,8 +54,9 @@ test('turning on background summaries enables the visible topic switch without o
   assert.equal(controls.titleAccess.checked,false);
   assert.equal(controls.accessHelp.textContent,controls.accessDisclosure);
 });
-test('ordinary settings hide trust details but keep Mac permission recovery and explicit management',async()=>{
+test('no trust menu or server list, recovery only on a blocked jump or an explicit disconnect',async()=>{
   const html=await readFile(new URL('../plugins/timeline/panel.html',import.meta.url),'utf8');
+  assert.doesNotMatch(html,/manageNavigation|管理定位|已信任的服务器|远程定位助手|已就绪。在远程会话/);
   const start=html.indexOf('function assistantView(');
   const view=new Script(html.slice(start,html.indexOf('function announceRequest(',start))+'\nassistantView');
   const el=(tag,cls,text='')=>({
@@ -65,24 +66,39 @@ test('ordinary settings hide trust details but keep Mac permission recovery and 
     toString(){return this.text+this.children.join('');}
   });
   const assistantBody=el(),assistantInfo=el();
-  const env={assistantBody,assistantInfo,el,assistantTimer:null,clearTimeout,pairingBusy:false,
-    managingNavigation:false,navigator:{platform:'MacIntel'}};
+  const env={assistantBody,assistantInfo,el,assistantTimer:null,setTimeout:()=>1,clearTimeout,pairingBusy:false,
+    verifyIdentity:false,navigator:{platform:'MacIntel'}};
   const render=view.runInNewContext(env);
   const remote={platform:'linux',enabled:true,code:'REMOTE_ID'};
   const local={platform:'darwin',enabled:true,state:'permission',trusted:['SERVER_ID']};
   render(local);
   assert.match(String(assistantBody),/去授权/);
   assert.doesNotMatch(String(assistantBody),/SERVER_ID|已信任|撤销/);
-  env.managingNavigation=true;
-  render(local);
-  assert.match(String(assistantBody),/SERVER_ID.*撤销/);
+  for(const state of ['starting','recovering','ready','shared']){
+    render({...local,state});
+    assert.ok(assistantInfo.hidden,state);
+    assert.equal(String(assistantBody),'');
+  }
+  render({...local,state:'failed'});
+  assert.match(String(assistantBody),/重试/);
+  render({...local,state:'ready'});
+  assert.ok(assistantInfo.hidden);
+  render({platform:'linux',enabled:false,automatic:true});
+  assert.ok(assistantInfo.hidden);
   render(remote);
-  assert.match(String(assistantBody),/核对身份.*REMOTE_ID/);
-  env.managingNavigation=false;
+  assert.ok(assistantInfo.hidden);
+  env.verifyIdentity=true;
+  render(remote);
+  assert.match(String(assistantBody),/核对身份/);
+  assert.doesNotMatch(String(assistantBody),/REMOTE_ID/);
+  env.verifyIdentity=false;
+  render({platform:'linux',enabled:false,automatic:false});
+  assert.match(String(assistantBody),/重新连接/);
   render(remote);
   assert.ok(assistantInfo.hidden);
   assert.equal(String(assistantBody),'');
   env.navigator.platform='Win32';
+  env.verifyIdentity=true;
   for(const info of [local,remote]){
     render(info);
     assert.ok(assistantInfo.hidden);

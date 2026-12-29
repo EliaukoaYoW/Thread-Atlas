@@ -91,18 +91,18 @@ v0.29.0 之前的版本需要先用安装包升级一次。开发版、手动注
 | 已安装但没有入口 | 确认安装和客户端使用同一用户及 `CODEX_HOME`。检查插件是否已启用，重开侧栏标签页，仍未出现时重启桌面客户端。 |
 | 只有本地摘要 | 检查齿轮开关和 ChatGPT 登录。面板可见时等待空闲，普通的最近两轮可能稍后整理。若 CLI 不能提供所需的隔离能力，后台任务不会提交摘录。 |
 | Mac 本机会话定位慢或无法跳转 | 自动定位需要辅助功能权限和唯一匹配。远距离定位会优先使用 Codex 内置的用户消息导航。主对话较窄时，客户端可能隐藏这个控件，插件会分段滚动。可加宽主对话，或等旧消息出现后点「继续定位」。在时间线内按 Esc 可停止续查。 |
-| Mac 连接 Linux 时，轮次旁显示复制图标 | 检查两端版本。远程定位已断开时，在时间线底部打开「关于时间线」→「管理定位」→「重新连接」。也可复制定位词，在主对话中按 ⌘F、⌘V 查找。 |
-| 助手无响应 | 打开 Mac 本地时间线，确认助手已就绪，两端时钟同步。保持主对话和对应时间线在同一前台窗口。 |
+| Mac 连接 Linux 时，轮次旁显示复制图标 | 检查两端版本。如果曾手动断开，在远程时间线的齿轮设置里点「重新连接」。也可复制定位词，在主对话中按 ⌘F、⌘V 查找。 |
+| 助手无响应 | 打开 Mac 本地时间线，检查是否有授权提示，并确认两端时钟同步。保持主对话和对应时间线在同一前台窗口。 |
 
 ## 在 Mac 上定位 Linux 会话
 
-1. 在 Mac 和 Linux 上分别安装完整发行包 0.31.1 或更新版本。打开一次 Mac **本地**时间线，在齿轮设置查看「远程定位助手」。若提示缺少权限，点「去授权」，在 macOS 辅助功能设置中允许后点「重试」。更新后系统可能要求重新授权。
+1. 在 Mac 和 Linux 上分别安装完整发行包 0.31.1 或更新版本。打开一次 Mac **本地**时间线。正常运行时设置中没有定位状态栏。若提示缺少权限，点「去授权」，在 macOS 辅助功能设置中允许后点「重试」。更新后系统可能要求重新授权。
 2. 在你信任的 Linux 服务器上打开远程时间线，直接点轮次。首次成功定位后，Mac 自动记住该服务器配置的公钥。下次打开其他会话也能沿用。按 Esc 取消当前定位，旧消息尚未加载时可稍后重试。
 3. 如果提示服务器身份变化，先确认服务器或插件的密钥为何变更。确认可信后，点提示下方的「核对身份」。只有 Mac 弹窗和时间线中的四组识别码一致时才确认。无法解释变更时请取消，改用「复制定位词」。
 
-完整发行包中的助手默认随 Mac 本地插件启动，不添加系统登录项。可在本地设置中关闭助手。请先通过 Codex 连接服务器。定位信任只用于跳转到消息，不授予登录服务器、访问文件或执行命令的权限。Windows 和 Linux 桌面端可复制定位词手动查找。
+完整发行包中的助手默认随 Mac 本地插件启动，不添加系统登录项。如需停用助手，请参阅隐私说明。请先通过 Codex 连接服务器。定位信任只用于跳转到消息，不授予登录服务器、访问文件或执行命令的权限。Windows 和 Linux 桌面端可复制定位词手动查找。
 
-从 v0.31.3 起，在 Mac 的时间线底部打开「关于时间线」→「管理定位」。在本地会话中，可按识别码撤销信任。撤销后不会自动重新信任同一配置。在远程会话中，点「断开」会停用该配置的自动定位并删除签名私钥，所有 Mac 都需重新连接。
+可直接点轮次，无需在「关于时间线」中管理服务器。如果此前已手动断开，可在远程时间线设置中点「重新连接」。撤销过信任的服务器需要重新核对身份。
 
 ## 终端安装与维护
 
@@ -178,13 +178,13 @@ For distant turns in a local Mac chat, the timeline uses the built-in User messa
 
 ### Jump from a Linux workspace to a message on Mac
 
-1. Install the complete 0.31.1 release or later on both hosts. Open one local Mac timeline. In settings, check **远程定位助手**. If required, click **去授权**, grant macOS Accessibility access and click **重试**. macOS may ask again after an update.
+1. Install the complete 0.31.1 release or later on both hosts. Open a local Mac timeline. A working helper stays hidden in settings. If prompted, click **去授权**, grant macOS Accessibility access and click **重试**. macOS may ask again after an update.
 2. In a trusted Linux workspace, click a turn. The first verified jump pins the server profile’s public key on this Mac. Further chats under that profile reuse it. Keep the main chat and timeline together in the foreground. Esc cancels a jump.
 3. If the key changes, establish why before proceeding. Choose **核对身份** below the warning and confirm only if you trust the change and all four code groups match the Mac dialog. Otherwise cancel and copy the search phrase.
 
-The bundled helper starts with the local Mac plugin by default. No login item is added. You can disable the helper in local settings. Connect to the server in Codex first. Trust applies only to message navigation and grants no server login, file access or command execution rights. On Windows and Linux desktops, use the copy icon and paste into Find in the main chat.
+The bundled helper starts with the local Mac plugin by default. No login item is added. See the privacy guide to disable the helper. Connect to the server in Codex first. Trust applies only to message navigation and grants no server login, file access or command execution rights. On Windows and Linux desktops, use the copy icon and paste into Find in the main chat.
 
-Starting with v0.31.3, open **关于时间线 → 管理定位** in the timeline footer on Mac. In a local chat, revoke a server by its code. A revoked profile requires explicit confirmation. In a remote chat, **断开** deletes the signing key and disables navigation for all Macs until **重新连接**.
+Click a turn directly. If you previously disconnected, use **重新连接** in remote timeline settings. A revoked profile requires explicit confirmation.
 
 For installer-managed copies, close the panels and run `sh Install.command --uninstall` in the extracted folder on each machine. This removes the plugin, dedicated marketplace, helper and pairing data while preserving summaries and preferences. CLI-only removal may leave helper files behind.
 

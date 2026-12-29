@@ -234,9 +234,8 @@
   summary::-webkit-details-marker{display:none}
   #guide{clear:both;display:grid;grid-template-columns:max-content 1fr;gap:7px 12px;margin:8px 0 0;line-height:1.65}
   #guide dt{color:var(--ink);font-weight:500}
-  #guide dd{margin:0;text-wrap:balance}
-  #manageNavigation{color:var(--focus);padding:1px 5px;border-radius:6px;white-space:nowrap}
-  #manageNavigation:hover{background:var(--hover)}
+  #guide dd{margin:0;min-width:0}
+  #guide dd>span{display:inline-block;max-width:100%;vertical-align:top}
   @media(hover:hover) and (pointer:fine){
     .single[aria-expanded=false] .more{opacity:.42}
     .card:is(:hover,:focus-within) .single .more{opacity:.95}
@@ -371,12 +370,9 @@
   #versionInfo,#assistantInfo{margin-top:16px;border-top:1px solid var(--line);padding-top:13px}
   #assistantInfo h3{font-size:calc(var(--small) + 1px);font-weight:550;margin:0}
   #assistantInfo .versionRow{gap:6px}
-  #assistantInfo .devices{margin-top:8px;padding:7px 9px;background:var(--wash);border-radius:9px}
-  #assistantInfo code{font-size:var(--small);font-family:ui-monospace,monospace;letter-spacing:.01em}
   #assistantInfo button{font-size:var(--small);font-weight:500;padding:5px 9px;border-radius:14px;background:var(--wash)}
   #assistantInfo button.primary{color:var(--focus);background:color-mix(in srgb,currentColor 9%,transparent)}
   #assistantInfo button:hover{background:var(--hover)}
-  #assistantInfo .devices button{color:var(--warn)}
   #assistantInfo p:empty{display:none}
   [class^="atlas-join-"],[class^="atlas-receipts-"]{position:fixed;left:0;top:0;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);pointer-events:none}
   .versionRow{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
@@ -512,13 +508,13 @@ SOFTWARE.
     <div id="export" hidden></div>
     <details><summary><svg width="15" height="15" class="arrow" aria-hidden="true"><use href="#i-chevron"/></svg><span id="help">关于时间线</span></summary>
     <dl id="guide">
-      <dt>浏览</dt><dd>点标题展开详情，点右上角的列表图标只看标题。</dd>
-      <dt>概览</dt><dd>点主题查看相关问题，点搜索框下方的主题名取消筛选。点「会话概览」收起或展开。</dd>
-      <dt>查找</dt><dd>按 / 搜索，输入 #4 查第 4 轮，点右侧图标筛选。</dd>
-      <dt>定位</dt><dd><span id="locateHelp">点轮次跳到主对话。多轮合并时，先选具体轮次。</span><button id="manageNavigation" type="button" hidden>管理定位</button></dd>
-      <dt>复制</dt><dd>展开后可复制单条摘要，在底部可批量复制。</dd>
-      <dt>刷新</dt><dd>点右上角的刷新图标查看最新记录。</dd>
-      <dt>快捷键</dt><dd>用 ↑ ↓ 切换，回车展开，Esc 收起或清空搜索。</dd>
+      <dt>浏览</dt><dd><span>点标题展开详情，</span><span>点列表图标只看标题。</span></dd>
+      <dt>概览</dt><dd><span>点主题筛选，</span><span>点搜索框下的主题名取消。</span><span>点概览标题收起或展开。</span></dd>
+      <dt>查找</dt><dd><span>按 / 搜索，</span><span>输入 #4 查第 4 轮。</span><span>右侧可筛选。</span></dd>
+      <dt>定位</dt><dd id="locateHelp"><span>点轮次跳到主对话。</span><span>按 Esc 停止定位。</span></dd>
+      <dt>复制</dt><dd><span>展开后复制单条摘要，</span><span>在底部批量复制。</span></dd>
+      <dt>刷新</dt><dd><span>点右上角的刷新图标</span><span>查看最新记录。</span></dd>
+      <dt>快捷键</dt><dd><span>↑ ↓ 切换，</span><span>回车展开，</span><span>Esc 收起或清空搜索。</span></dd>
     </dl>
   </details></footer>
   <dialog id="reviewDialog" aria-labelledby="settingsTitle" aria-describedby="settingsScope">
@@ -689,7 +685,7 @@ function drawSettings(values) {
     }],
     ['grouping','问题归并程度',{
       strict:['谨慎','仅合并有明确关联的轮次，便于分开查看相似问题。'],
-      standard:['适中','把同一问题的追问、修改和复测归在一起，保留逐轮记录。'],
+      standard:['适中','合并同一问题的追问、修改和复测，保留每轮记录。'],
       broad:['宽松','相邻讨论的具体对象高度重合时也会合并。相似需求可能被归到一起。']
     }],
     ['frequency','调度频率',Object.fromEntries(Object.entries({relaxed:'低频',normal:'常规',frequent:'高频'}).map(([key,name])=>{
@@ -722,68 +718,51 @@ function drawSettings(values) {
 const settingsCall=settings=>tool('timeline_refresh',{settings,panelBuild:currentBuild()});
 const assistantInfo=$('#assistantInfo'),assistantBody=$('#assistantBody'),assistantMessage=$('#assistantMessage');
 const assistantCall=(action,params={})=>tool('timeline_refresh',{assistant:{action,...params},panelBuild:currentBuild()});
-let pairingBusy=false,assistantTimer,managingNavigation=false;
+let pairingBusy=false,assistantTimer,verifyIdentity=false;
 function assistantView(info) {
-  const mac=info?.platform==='darwin';
-  assistantInfo.hidden=!/Mac/i.test(navigator.platform) || !(mac || (managingNavigation && info?.platform==='linux'));
+  if (pairingBusy) return;
+  clearTimeout(assistantTimer);
+  const onMac=/Mac/i.test(navigator.platform);
+  const mac=onMac && info?.platform==='darwin';
+  // Starting, shared and ready helpers need no user action. Keep checking
+  // a pending start quietly so permission failures can still be resolved.
+  if (mac && ['starting','recovering'].includes(info.state))
+    assistantTimer=setTimeout(()=>{if (reviewDialog.open && !signal.aborted) changeAssistant('status');},750);
+  const messages={
+    off:'开启后可从 Linux 会话跳到主对话。',
+    permission:'需要辅助功能权限。授权后点「重试」。',failed:'定位启动失败，请重试。',
+    'codex-inactive':'没有检测到 Codex 桌面窗口。',incompatible:'请从完整安装包更新后重试。'
+  };
+  const localIssue=mac && Object.hasOwn(messages,info.state);
+  // A fresh Linux profile uses first-use enrollment. Only an explicit
+  // disconnect or a blocked navigation request needs recovery controls.
+  const disconnected=info?.enabled===false && info.automatic===false;
+  const recovery=onMac && info?.platform==='linux' && (verifyIdentity || disconnected);
+  assistantInfo.hidden=!(localIssue || recovery);
   if (assistantInfo.hidden) {
     assistantBody.replaceChildren();
     return;
   }
-  if (pairingBusy) return;
   const head=el('div','versionRow'),buttons=el('div','versionRow');
-  head.append(el('h3','',mac?'远程定位助手':'在 Mac 上定位'),buttons);
+  head.append(el('h3','',mac?'远程定位不可用':'在 Mac 上定位'),buttons);
   assistantBody.replaceChildren(head);
-  function action(title,op,primary=false,parent=buttons,code) {
+  function action(title,op,primary=false) {
     const b=el('button',primary?'primary':'',title);
     b.type='button';
-    b.onclick=()=>{
-      if (['forget','disconnect'].includes(op) && b.dataset.confirm!=='1') {
-        b.dataset.confirm='1';b.textContent=op==='forget'?'确认撤销':'断开所有 Mac';
-        b.onblur=()=>{b.textContent=title;delete b.dataset.confirm;};
-        return;
-      }
-      changeAssistant(op,code);
-    };
-    parent.append(b);
+    b.onclick=()=>changeAssistant(op);
+    buttons.append(b);
   }
   if (!mac) {
-    const automatic=info.enabled || info.automatic;
-    if (automatic) action('断开','disconnect');
-    action(automatic?'核对身份':'重新连接','connect',!automatic);
-    assistantBody.append(el('p','',automatic?
-      '点轮次即可定位，首次成功后在 Mac 记住此服务器。身份变化或撤销信任后，需重新核对。':
-      '自动定位已断开。重新连接时，请核对 Mac 弹窗和这里的识别码。'));
-    if (info.code) assistantBody.append(el('code','',info.code));
+    action(disconnected?'重新连接':'核对身份','connect',true);
+    assistantBody.append(el('p','',disconnected?'自动定位已断开。重新连接时请核对两边的识别码。':
+      '请先确认服务器变更的原因。只有两边的识别码一致时才确认。'));
     return;
   }
-  const messages={
-    off:'开启后随本地时间线运行。连接 Linux 会话时，可直接点轮次跳转。',
-    starting:'正在启动…',ready:'已就绪。在远程会话中点轮次即可跳转。',
-    shared:'已在另一个本地时间线进程中运行。',recovering:'正在恢复连接…',
-    permission:'需要辅助功能权限。授权后点「重试」。',failed:'助手启动失败，请重试。',
-    'codex-inactive':'没有检测到 Codex 桌面窗口。',incompatible:'缺少兼容的助手，请从完整安装包更新。'
-  };
   if (info.enabled) {
     if (info.state==='permission') action('去授权','permission',true);
-    if (['permission','incompatible','failed','codex-inactive','off'].includes(info.state)) action('重试','retry');
-    action('关闭','disable');
+    action('重试','retry');
   } else action('开启','enable',true);
-  assistantBody.append(el('p','',messages[info.state] || messages.failed));
-  if (managingNavigation && info.trusted?.length) {
-    const devices=el('div','devices');
-    devices.append(el('small','','已信任的服务器'));
-    for (const code of info.trusted) {
-      const row=el('div','versionRow');
-      row.append(el('code','',code));
-      action('撤销','forget',false,row,code);
-      devices.append(row);
-    }
-    assistantBody.append(devices);
-  }
-  clearTimeout(assistantTimer);
-  if (['starting','recovering'].includes(info.state))
-    assistantTimer=setTimeout(()=>{if (reviewDialog.open && !signal.aborted) changeAssistant('status');},750);
+  assistantBody.append(el('p','',messages[info.state]));
 }
 // Chromium can coalesce focus notifications when a turn replaces another
 // one. Reannounce an unanswered request only while it still owns focus.
@@ -845,7 +824,7 @@ function confirmHost(packet) {
     stopAnnouncing=announceRequest(group,group.firstChild,()=>!accepted && reviewDialog.open);
   });
 }
-async function changeAssistant(action,code) {
+async function changeAssistant(action) {
   if (pairingBusy || saving || installing || checking) return;
   pairingBusy=true;
   clearTimeout(assistantTimer);
@@ -855,7 +834,7 @@ async function changeAssistant(action,code) {
   assistantMessage.textContent=action==='status'?'':'正在处理…';
   let info;
   try {
-    info=await assistantCall(action,code?{code}:{});
+    info=await assistantCall(action);
     if (!current()) return;
     if (action==='connect') {
       const result=await confirmHost(info);
@@ -865,8 +844,13 @@ async function changeAssistant(action,code) {
     }
     if (!current()) return;
     if (cachedOptions) cachedOptions.assistant=info;
-    assistantMessage.textContent=action==='connect'?'已连接，点轮次即可定位。':'';
-    if (['connect','disconnect'].includes(action)) refresh(false,true);
+    assistantMessage.textContent='';
+    if (action==='connect') {
+      verifyIdentity=false;
+      announce.textContent='已连接，点轮次即可定位。';
+      if (!edited) reviewDialog.close();
+      refresh(false,true);
+    }
   } catch (e) {if (current()) assistantMessage.textContent=e.message || '请重新打开设置。';}
   finally {
     pairingBusy=false;
@@ -969,13 +953,12 @@ document.addEventListener('pointerdown',e=>{
   if (!gear.contains(e.target)) cancelFirstRead();
 },{signal});
 gear.onclick=()=>openSettings();
-$('#manageNavigation').onclick=()=>openSettings(true);
-async function openSettings(manage=false) {
+async function openSettings(verify=false) {
   if (reviewDialog.open || saving || installing || gear.hasAttribute('aria-busy')) return;
-  managingNavigation=manage;
+  verifyIdentity=verify;
   const showDialog=()=>{
     reviewDialog.showModal();
-    if (manage && !assistantInfo.hidden) assistantInfo.scrollIntoView({block:'nearest'});
+    if (verify && !assistantInfo.hidden) assistantInfo.scrollIntoView({block:'nearest'});
     else reviewDialog.scrollTop=0;
   };
   $('#modelNotice').hidden=true;
@@ -1129,6 +1112,8 @@ const remoteNavigator=()=>snapshot?.navigation==='navigator' && /Mac/i.test(navi
 const searchOnly=()=>snapshot?.navigation==='search' || (snapshot?.navigation==='navigator' && !remoteNavigator());
 const [shortcut,pasteKey]=/Mac/i.test(navigator.platform)?['⌘F','⌘V']:['Ctrl+F','Ctrl+V'];
 const findHint='点主对话，按 '+shortcut+' 再按 '+pasteKey+' 查找。';
+const locateHelp=$('#locateHelp'), jumpSteps=Array.from(locateHelp.children);
+const copySteps=['点轮次复制定位词。','切到主对话，','按 '+shortcut+' 再按 '+pasteKey+' 查找。'].map(text=>el('span','',text));
 let visibilityEpoch=0;
 function roundIcon() {
   const icon=el('span','out','↗');
@@ -1379,7 +1364,7 @@ async function jumpToRound(link,trigger,getBox,retrying,event) {
     timeout:'定位超时，请稍后重试。',
     'no-scroll':'已找到消息，窗口未响应滚动请求。',
     'no-phrase':'没有合适的定位词，请按时间核对。',
-    'not-paired':'请先打开 Mac 本地时间线，检查齿轮里的「远程定位助手」和辅助功能权限。',
+    'not-paired':'请在 Mac 打开一次本地时间线。如设置中提示缺少辅助功能权限，请先授权再重试。',
     'identity-changed':'服务器身份已变化，已停止定位。请确认变更原因，再核对识别码。',
     revoked:'你已在 Mac 上撤销此服务器的信任。重新核对身份后可恢复定位。',
     'trust-error':'Mac 无法读取或保存信任记录。请检查助手目录权限。',
@@ -2426,12 +2411,8 @@ function show(data,force=false) {
   }
   const firstContent = !snapshot?.total && data.total;
   snapshot = data;
-  $('#manageNavigation').hidden=!!preview || !/Mac/i.test(navigator.platform);
-  if (!preview) $('#locateHelp').textContent=remoteNavigator()
-    ? '点轮次跳到主对话。保持主对话在前台，按 Esc 可停止。'
-    : searchOnly()
-    ? '插件在 Linux 上运行，无法直接滚动桌面主对话。点轮次复制定位词。'+findHint
-    : '点轮次跳到主对话。加载更早的消息时会等待并继续。可点另一轮换目标，或在时间线内按 Esc 停止。';
+  const steps=searchOnly()?copySteps:jumpSteps;
+  if (!preview && locateHelp.firstElementChild!==steps[0]) locateHelp.replaceChildren(...steps);
   indexBrief(data,updated);
   if (timer) schedulePoll();
   updateHint();
