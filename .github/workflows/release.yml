@@ -53,13 +53,17 @@ jobs:
           test "$tag" = "v$(node -p "require('./plugins/timeline/plugin.json').version")"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Verify first-use enrollment, restart and disconnect with an isolated Linux profile
+      - name: Test timeline navigation on Linux
+        run: node --test test/managed-navigation.test.mjs test/navigator.test.mjs
+      - name: Test update validation and settings dialog controls
+        run: node --test test/updates.test.mjs test/install-update.test.mjs test/settings-dialog.test.mjs
+      - name: Build and verify the Linux update archive
         run: |
-          node --test test/managed-navigation.test.mjs test/navigator.test.mjs test/updates.test.mjs
           npm run release
           (cd dist && sha256sum -c thread-atlas-linux-update.zip.sha256)
           unzip -q dist/thread-atlas-linux-update.zip -d "$RUNNER_TEMP/linux-update"
-          node navigator/tests/linux.mjs "$RUNNER_TEMP/linux-update/Thread-Atlas/plugins/timeline"
+      - name: Verify first-use enrollment, restart and disconnect with an isolated Linux profile
+        run: node navigator/tests/linux.mjs "$RUNNER_TEMP/linux-update/Thread-Atlas/plugins/timeline"
   release:
     needs: linux
     if: needs.linux.outputs.tag
