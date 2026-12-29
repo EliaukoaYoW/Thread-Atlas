@@ -1,9 +1,9 @@
-## What's new in v0.32.1
+## What's new in v0.32.2
 
-- **Jump past pasted Markdown.** Local macOS and remote Linux sessions now recognize messages with escaped backticks, bold text, and line breaks. A matching prefix guides scrolling. The destination still requires a full message match.
-- **See progress and cancel a jump.** A compact bar at the bottom shows when the timeline is moving or waiting for older messages. It stays clear of the timeline rail and respects reduced motion.
-- **Keep short overviews open.** Only primary topics count toward the default collapse threshold. Topics grouped under Other discussions no longer close the overview, and your saved preference still takes priority.
-- **Read the sidebar more easily.** Turn ranges now have a centered arrow, the return button has a lighter background, and spacing replaces repeated dot separators.
+- **Keep your place while reading.** The sticky header now spans the panel with a frosted background and a thin divider. The search field has a clearer outline and lines up with the overview, expanded cards, status menu, and jump progress bar.
+- **Dismiss controls without moving the cursor to search.** Clicking the × on the return bar or clearing a status filter with an empty query no longer activates search. Dismissing the return bar with the keyboard restores focus to the card you were reading.
+- **Use one compact footer.** Open the quick guide, return to the overview, or copy the timeline as Markdown from a single row. With a filter active, Copy exports only matching entries. A green check confirms success.
+- **See the footer controls in light mode.** The overview and copy buttons and the expanded guide keep their gray backgrounds even when Codex supplies a white secondary color.
 - For a remote Linux session, update the plugin on the server as well as on your Mac.
 - Use `thread-atlas.zip` for installation. The smaller `thread-atlas-linux-update.zip` is for the Linux in-panel updater only.
 
@@ -28,12 +28,12 @@ For manual installation on macOS, download **thread-atlas.zip** under Assets. Ch
 
 New installations use your ChatGPT allowance to summarize selected conversation excerpts. For local summaries only, use `sh Install.command --local-only`.
 
-## v0.32.1 更新内容
+## v0.32.2 更新内容
 
-- **修复粘贴 Markdown 后无法定位的问题。** Mac 本地和 Linux 远程会话都能识别带转义反引号、粗体和换行的提问。消息前缀只用于判断滚动方向，跳转到目标提问时仍会核对完整内容。
-- **定位时可查看进度并随时取消。** 底部浮条会提示当前到达的轮次，或说明正在等待加载更早的消息。浮条避开时间线竖线，并遵循系统的减少动态效果设置。
-- **主要话题较少时，概览默认展开。** 收进「其他讨论」的话题不再计入默认折叠阈值。已保存的展开或折叠偏好继续生效。
-- **优化窄侧栏阅读体验。** 多轮箭头垂直居中，「返回概览」按钮改用浅色底，时间和轮次等信息改用间距分隔。
+- **滚动时顶栏不再出现截断的阴影。** 吸顶栏改用通栏毛玻璃和细分隔线。搜索框轮廓更清晰，右缘与概览、展开卡片、筛选菜单和定位进度条对齐。
+- **关闭提示后继续阅读。** 用鼠标关闭返回提示，或在搜索框为空时清除状态筛选，搜索框不再意外高亮。用键盘关闭返回提示，焦点会回到正在阅读的卡片。
+- **底部操作合并为一行。** 点「关于」查看用法，点「概览」回到顶部，点「复制」导出 Markdown。筛选后只复制匹配的条目，成功时显示绿色对勾。
+- **修复浅色模式下底栏灰底消失的问题。** 即使 Codex 提供的次级背景是白色，「概览」「复制」按钮和展开的说明区也会保留浅灰底色。
 - 使用 Linux 远程会话时，请在 Mac 和远程服务器上分别更新插件。
 - 手动安装使用 `thread-atlas.zip`。较小的 `thread-atlas-linux-update.zip` 仅供 Linux 面板内更新使用。
 
