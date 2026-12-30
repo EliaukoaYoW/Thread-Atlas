@@ -64,7 +64,7 @@
 
 | 选择主题 | 检查后台开关 |
 | :--- | :--- |
-| <img src="images/topics.png" width="360" alt="示例会话中按主题查看相关问题"> | <img src="images/settings.png" width="342" alt="后台摘要设置，示例中已关闭使用后台模型"> |
+| <img src="images/topics.png" width="360" alt="会话概览显示主要话题和折叠的其他讨论"> | <img src="images/settings.png" width="343" alt="时间线设置中已开启后台模型和本会话的历史主题归类"> |
 
 安装器把插件复制到 `$CODEX_HOME/timeline-install/<市场名>`，默认在 `~/.codex` 下。它调用本机 Codex 注册本地市场，核对版本、启用状态和时间线服务。完成后可以移走解压目录。安装器不下载依赖、不需要管理员权限，也不安装旧版自动摘要钩子。
 

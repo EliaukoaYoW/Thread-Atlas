@@ -21,5 +21,9 @@ esac
 swiftc -target "$cpu-apple-macosx13.0" -Osize -whole-module-optimization "$@" -import-objc-header atlas.h \
   macos/Accessibility.swift macos/Trust.swift macos/main.swift "$target/$triple/release/libatlas_navigator.a" \
   -Xlinker -dead_strip -o "$out/$name"
+# The linker records absolute paths to Rust object files in the debug map.
+if [ "$name" = "atlas-navigator-$cpu" ]; then
+  strip -S "$out/$name"
+fi
 codesign -s - -f -i org.thread-atlas."$name" "$out/$name"
 echo "$out/$name"

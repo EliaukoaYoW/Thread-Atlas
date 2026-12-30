@@ -63,16 +63,16 @@
 截图均来自示例会话，点击图片可查看大图。
 
 <p align="center">
-  <a href="docs/images/overview.png"><img src="docs/images/overview.png" width="46%" alt="浅色模式下的决策摘要和待跟进事项"></a> &nbsp;
-  <a href="docs/images/topics.png"><img src="docs/images/topics.png" width="46%" alt="深色模式下的多主题会话概览"></a>
+  <a href="docs/images/overview.png"><img src="docs/images/overview.png" width="46%" alt="浅色时间线展示用联合索引替代缓存的理由、P95 改善结果和待完成的峰值压测"></a> &nbsp;
+  <a href="docs/images/topics.png"><img src="docs/images/topics.png" width="46%" alt="深色会话概览展示 4 个主要话题、1 项待跟进和折叠的 2 条其他讨论"></a>
 </p>
 
 <details>
 <summary><strong>逐轮检索与后台设置</strong></summary>
 
 <p align="center">
-  <a href="docs/images/history.png"><img src="docs/images/history.png" width="46%" alt="查看某一轮修订"></a> &nbsp;
-  <a href="docs/images/settings.png"><img src="docs/images/settings.png" width="46%" alt="调整后台摘要设置"></a>
+  <a href="docs/images/history.png"><img src="docs/images/history.png" width="46%" alt="搜索 #3，在订单导出超时的五轮修订记录中高亮改用分批读取的第 3 轮"></a> &nbsp;
+  <a href="docs/images/settings.png"><img src="docs/images/settings.png" width="46%" alt="时间线设置中已开启后台模型和历史主题归类，可调整摘要质量、问题归并程度与调度频率，并检查更新"></a>
 </p>
 
 </details>

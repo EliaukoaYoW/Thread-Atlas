@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = "plugins/timeline"
 CATALOG = ".agents/plugins/marketplace.json"
 MARKET = "thread-atlas"
+LOCAL_PATH = re.compile(rb"/(?:Users/[^/\s\x00]+|home/[^/\s\x00]+|private/tmp|(?:private/)?var/folders)/")
 MODULES = """
 automatic backfill background-mode codex-cli continuity decision desktop-assistant directory focus icon remote-identity
 lifecycle mac-locator navigate navigator overview pair preferences review-worker review runtime scheduler
@@ -18,7 +19,7 @@ semantics server sleep summary title transcript turn-data updates install-update
 """.split()
 ASSETS = ["plugin.json", "mcp.json", "panel.html", "reveal-mac.js",
           "assets/timeline.png", "assets/timeline.svg"]
-FILES = ["Install.command", "install.mjs", "background.mjs", "README.md", "README.zh-CN.md",
+FILES = ["Install.command", "install.mjs", "background.mjs", "LICENSE", "README.md", "README.zh-CN.md",
          "PRIVACY.md", "docs/INSTALL.md", CATALOG]
 FILES += ["docs/images/" + name + ".png" for name in ("overview", "history", "topics", "settings")]
 FILES += ["docs/images/" + name + ".svg" for name in (
@@ -51,7 +52,7 @@ def contents(require_navigator=False):
         if name.endswith(".png"):
             continue
         text = payload.decode("utf-8")
-        if re.search(r"/Users/[^/\s]+/|/private/tmp/|/home/[^/\s]+/", text):
+        if LOCAL_PATH.search(payload):
             raise ValueError("Review a local path in " + name)
         if name.endswith(".md"):
             for link in re.findall(r'(?:\]\(|(?:src|srcset|href)=")([^)"\s#]+)', text):
@@ -70,6 +71,8 @@ def contents(require_navigator=False):
         if not src.is_file() or src.resolve() != src:
             raise ValueError("Build macOS helper first: " + cpu)
         raw = src.read_bytes()
+        if LOCAL_PATH.search(raw):
+            raise ValueError("Local path in macOS helper. Rebuild with --release: " + cpu)
         if (raw[:4] != b"\xcf\xfa\xed\xfe" or int.from_bytes(raw[4:8], "little") != tag
                 or ("org.thread-atlas.atlas-navigator-" + cpu).encode() not in raw):
             raise ValueError("Invalid native helper: " + cpu)
@@ -108,7 +111,7 @@ def main():
     # Keep the full installer URL stable for older clients. The Linux updater
     # only needs the portable plugin files, before native assets are appended.
     write_archive(args.out / "thread-atlas.zip", entries)
-    portable = {name: entries[name] for name in FILES if name.startswith(PLUGIN + "/")}
+    portable = {name: entries[name] for name in FILES if name == "LICENSE" or name.startswith(PLUGIN + "/")}
     write_archive(args.out / "thread-atlas-linux-update.zip", portable)
 
 

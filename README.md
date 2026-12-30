@@ -64,16 +64,16 @@ Download `thread-atlas.zip` from the latest release, extract the entire folder, 
 These examples use sample conversations. Click any image to open it at full size.
 
 <p align="center">
-  <a href="docs/images/overview.png"><img src="docs/images/overview.png" width="46%" alt="Decision summary and remaining checks in light mode"></a> &nbsp;
-  <a href="docs/images/topics.png"><img src="docs/images/topics.png" width="46%" alt="Session topics and open questions in dark mode"></a>
+  <a href="docs/images/overview.png"><img src="docs/images/overview.png" width="46%" alt="Light timeline showing why a composite index replaced caching, the P95 improvement and a pending peak-load test"></a> &nbsp;
+  <a href="docs/images/topics.png"><img src="docs/images/topics.png" width="46%" alt="Dark session overview with four main topics, one follow-up and two other discussions collapsed"></a>
 </p>
 
 <details>
 <summary><strong>Search by turn and background settings</strong></summary>
 
 <p align="center">
-  <a href="docs/images/history.png"><img src="docs/images/history.png" width="46%" alt="Find a specific revision"></a> &nbsp;
-  <a href="docs/images/settings.png"><img src="docs/images/settings.png" width="46%" alt="Choose summary settings"></a>
+  <a href="docs/images/history.png"><img src="docs/images/history.png" width="46%" alt="Searching for #3 highlights the switch to batch reads in a five-turn history of an order export fix"></a> &nbsp;
+  <a href="docs/images/settings.png"><img src="docs/images/settings.png" width="46%" alt="Timeline settings with background summaries and topic grouping enabled, quality, grouping and scheduling preferences, and the update check"></a>
 </p>
 
 </details>
