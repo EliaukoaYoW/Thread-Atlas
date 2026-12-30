@@ -1,6 +1,7 @@
 import {test,after} from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { tmpdir } from 'node:os';
@@ -16,7 +17,7 @@ after(()=>rm(root,{recursive:true,force:true}));
 const {coverage,sources}=await import('../plugins/timeline/backfill.mjs');
 const {createScheduler,enabled,reserve,settings}=await import('../plugins/timeline/scheduler.mjs');
 const {selectRounds,reviewRows,checkReviewNote}=await import('../plugins/timeline/review.mjs');
-const {session}=await import('../plugins/timeline/review-worker.mjs');
+const {session,reviewWithCodex,IsolationFailure,failureMessage}=await import('../plugins/timeline/review-worker.mjs');
 const {entriesFor}=await import('../plugins/timeline/summary.mjs');
 const {Transcript}=await import('../plugins/timeline/transcript.mjs');
 const {revisionOf}=await import('../plugins/timeline/turn-data.mjs');
@@ -493,28 +494,37 @@ test('sleep deadlines distinguish deferred reviews from active jobs, retries and
   assert.equal(calls,1);
 });
 
+function fakeCli(mode,sent) {
+  const proc=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough()});
+  proc.stdin.on('data',b=>{
+    const {id,method,params}=JSON.parse(b);
+    if (!id) return;
+    sent.push({method,params});
+    const send=msg=>proc.stdout.write(JSON.stringify(msg)+'\n');
+    if (mode==='spawn-error') return;
+    if ((mode==='exit' && method==='initialize') || (mode==='early' && method==='thread/start') ||
+        (mode==='late' && method==='turn/start')) return proc.stdout.end();
+    if (mode==='auth' && method==='account/read') return send({id,error:{code:401,message:'PRIVATE'}});
+    if (mode==='error' && method==='turn/start') return send({id,error:{message:'network failure PRIVATE'}});
+    const result=({
+      'account/read':{account:{type:mode==='account'?'apiKey':'chatgpt'}},
+      'config/read':{config:{openai_base_url:mode==='redirect'?'custom':null}},
+      'thread/start':{modelProvider:mode==='provider'?'custom':'openai',isolatedDynamicTools:mode==='legacy'?undefined:mode!=='tools',
+        thread:{id:'temporary',ephemeral:mode!=='stored',environments:[]},instructionSources:[],sandbox:{type:'readOnly'}},
+      'turn/start':{turn:{id:'one'}}
+    })[method] || {};
+    send({id,result});
+    if (method==='turn/start') {
+      send({method:'item/completed',params:{threadId:'temporary',turnId:'one',item:{type:'agentMessage',text:JSON.stringify({notes:[first]})}}});
+      send({method:'turn/completed',params:{threadId:'temporary',turn:{id:'one',status:'completed'}}});
+    }
+  });
+  return proc;
+}
+
 test('the worker sends no excerpts to unsupported, nonisolated or custom providers',async()=>{
   for (const mode of ['account','redirect','legacy','tools','stored','ok']) {
-    const proc=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough()});
-    const sent=[];
-    proc.stdin.on('data',b=>{
-      const {id,method,params}=JSON.parse(b);
-      if (!id) return;
-      sent.push({method,params});
-      const send=msg=>proc.stdout.write(JSON.stringify(msg)+'\n');
-      const result=({
-        'account/read':{account:{type:mode==='account'?'apiKey':'chatgpt'}},
-        'config/read':{config:{openai_base_url:mode==='redirect'?'custom':null}},
-        'thread/start':{modelProvider:'openai',isolatedDynamicTools:mode==='legacy'?undefined:mode!=='tools',
-          thread:{id:'temporary',ephemeral:mode!=='stored',environments:[]},instructionSources:[],sandbox:{type:'readOnly'}},
-        'turn/start':{turn:{id:'one'}}
-      })[method] || {};
-      send({id,result});
-      if (method==='turn/start') {
-        send({method:'item/completed',params:{threadId:'temporary',turnId:'one',item:{type:'agentMessage',text:JSON.stringify({notes:[first]})}}});
-        send({method:'turn/completed',params:{threadId:'temporary',turn:{id:'one',status:'completed'}}});
-      }
-    });
+    const sent=[],proc=fakeCli(mode,sent);
     const task=session(proc,[{answer:'SYNTHETIC_ONLY'}],new AbortController().signal,'deep',true);
     if (mode!=='ok') {
       await assert.rejects(task);
@@ -533,3 +543,119 @@ test('the worker sends no excerpts to unsupported, nonisolated or custom provide
     proc.stdout.end();
   }
 });
+
+function tryWorkers(modes,pin,controller=new AbortController()) {
+  const host='/host/codex',hint='/hint/codex',other='/other/codex';
+  const calls=[];
+  const task=reviewWithCodex([{answer:'SYNTHETIC_ONLY'}],controller.signal,'balanced',false,{
+    platform:'linux',env:{PATH:'/hint:/other',TIMELINE_CLI_HINT:hint,CODEX_BINARY:pin},
+    readHost:()=>({cli:host,env:{HTTPS_PROXY:'PRIVATE',CODEX_THREAD_ID:'PRIVATE'}}),
+    check:path=>[host,hint,other].includes(path),
+    launch(binary,args,{env,signal}) {
+      const sent=[],mode=modes[calls.length];
+      calls.push({binary,env,signal,sent});
+      if (mode==='throw') throw Error('PRIVATE');
+      const proc=fakeCli(mode,sent);
+      if (mode==='cancel') proc.stdin.once('data',()=>controller.abort());
+      if (mode==='spawn-error') queueMicrotask(()=>proc.emit('error',Error('PRIVATE')));
+      return Object.assign(proc,{exitCode:null,kill(){proc.stdout.end();}});
+    }
+  });
+  return {calls,task};
+}
+
+test('legacy CLI fallback checks isolation before sending, deduplicates and shares one deadline',async()=>{
+  const {task,calls}=tryWorkers(['legacy','tools','ok']);
+  assert.deepEqual(await task,[first]);
+  assert.deepEqual(calls.map(c=>c.binary),['/host/codex','/hint/codex','/other/codex']);
+  for (const c of calls) {
+    assert.equal(c.signal,calls[0].signal);
+    assert.equal(c.env.HTTPS_PROXY,'PRIVATE');
+    assert.equal(c.env.CODEX_THREAD_ID,undefined);
+    assert.doesNotMatch(JSON.stringify(c.sent),/PRIVATE/);
+  }
+  for (const c of calls.slice(0,-1)) assert.doesNotMatch(JSON.stringify(c.sent),/SYNTHETIC_ONLY|turn\/start/);
+  assert.equal(calls.at(-1).sent.filter(x=>x.method==='turn/start').length,1);
+});
+
+test('a launch failure or early EOF only skips that candidate, including after a legacy CLI',async()=>{
+  for (const modes of [['exit','ok'],['legacy','exit','ok'],['throw','ok'],['spawn-error','ok'],['early','ok']]) {
+    const {task,calls}=tryWorkers(modes);
+    assert.deepEqual(await task,[first]);
+    assert.equal(calls.length,modes.length);
+    for (const c of calls.slice(0,-1)) assert.doesNotMatch(JSON.stringify(c.sent),/SYNTHETIC_ONLY|turn\/start/);
+    assert.equal(calls.flatMap(c=>c.sent).filter(c=>c.method==='turn/start').length,1);
+  }
+});
+
+test('a broken pin or exhausted launches give a safe start error, never a replay',async()=>{
+  for (const pin of [undefined,'/host/codex','codex']) {
+    const {task,calls}=tryWorkers(['throw','exit','early'],pin);
+    await assert.rejects(task,e=>/启动/.test(e.message) && !/PRIVATE|服务暂不可用/.test(e.message));
+    assert.equal(calls.length,pin?1:3);
+  }
+});
+
+test('unsupported pinned and exhausted CLIs prompt an upgrade without sending a turn',async()=>{
+  for (const pin of [undefined,'/host/codex','codex']) {
+    const {task,calls}=tryWorkers(['legacy','tools','stored'],pin);
+    await assert.rejects(task,e=>e instanceof IsolationFailure &&
+      failureMessage(e)==='当前 Codex 版本不支持后台摘要所需的隔离能力，请升级');
+    assert.equal(calls.length,pin?1:3);
+    assert.doesNotMatch(JSON.stringify(calls.map(c=>c.sent)),/SYNTHETIC_ONLY|turn\/start/);
+  }
+});
+
+test('authentication, custom provider, cancellation and failed turns cannot cause replay',async()=>{
+  for (const mode of ['account','auth','redirect','provider','error','late']) {
+    const {task,calls}=tryWorkers([mode,'ok']);
+    await assert.rejects(task,e=>!(e instanceof IsolationFailure) && !e.message.includes('PRIVATE'));
+    assert.equal(calls.length,1);
+    assert.equal(calls[0].sent.some(c=>c.method==='turn/start'),['error','late'].includes(mode));
+  }
+  const controller=new AbortController();
+  const interrupted=tryWorkers(['cancel','ok']);
+  await assert.rejects(interrupted.task,{name:'AbortError'});
+  assert.equal(interrupted.calls.length,1);
+  const {task,calls}=tryWorkers(['ok'],undefined,controller);
+  controller.abort();
+  await assert.rejects(task,{name:'AbortError'});
+  assert.equal(calls.length,0);
+});
+
+test('an unsupported worker surfaces a distinct automatic status without a service outage',async t=>{
+  let attempts=0;
+  const {pulse,dir}=await setup(t,'unsupported',async()=>{attempts++;throw new IsolationFailure();});
+  assert.equal(await pulse(),'waiting');
+  assert.equal(await pulse(16000),'running');
+  await tick();
+  assert.equal(await pulse(1000),'unsupported');
+  assert.equal(await pulse(12000),'unsupported');
+  assert.deepEqual(JSON.parse(await readFile(join(dir,'review-budget.json'),'utf8')),[]);
+  for (const wait of [61000,16000,61000]) assert.equal(await pulse(wait),'unsupported');
+  assert.equal(attempts,1);
+  // A new panel can immediately retry the same turns after a CLI upgrade.
+  assert.equal(await pulse(1,{watch:'new'}),'waiting');
+  assert.equal(await pulse(16000,{watch:'new'}),'running');
+  await tick();
+  assert.equal(await pulse(1000,{watch:'new'}),'unsupported');
+  assert.equal(attempts,2);
+});
+
+test('actual failed spawn and immediate process exit do not stall the next CLI',
+  {skip:process.platform==='win32',timeout:5000},async()=>{
+    const missing=join(root,'missing-cli'),broken=join(root,'broken-cli'),ok='/tools/codex';
+    await writeFile(broken,'#!/bin/sh\nexit 1\n',{mode:0o700});
+    const seen=[];
+    const notes=await reviewWithCodex([old],AbortSignal.timeout(3000),'balanced',false,{
+      platform:'linux',readHost:()=>({cli:missing}),env:{TIMELINE_CLI_HINT:broken,PATH:'/tools'},
+      check:path=>[missing,broken,ok].includes(path),
+      launch(path,...args) {
+        seen.push(path);
+        if (path!==ok) return spawn(path,...args);
+        return fakeCli('ok',[]);
+      }
+    });
+    assert.deepEqual(seen,[missing,broken,ok]);
+    assert.deepEqual(notes,[first]);
+  });

@@ -1,10 +1,8 @@
-## What's new in v0.33.1
+## What's new in v0.33.2
 
-- **Retry a summary without waiting for other chats.** If a summary fails validation, only that turn backs off. A click on **补齐摘要** or **重新提炼** can start one request during an automatic cooldown, with a three-second guard against repeated clicks. This request counts toward your allowance. Subsequent batches follow your schedule.
-- **See when work will resume.** Waits over two minutes use hours and minutes. The last two minutes count down every second without extra requests. Failed requests now explain network, sign-in, timeout and usage-limit errors.
-- **Review PRs without confusing past changes with new work.** Recaps and impact analyses show answers or findings. Local summaries skip broken Markdown table fragments and keep complete, labeled rows when a table is the only source.
-
-The installer and Linux update now include the MIT license.
+- **Background summaries in remote Linux chats** can reuse the proxy and CA settings of the Codex process that launched the plugin. No proxy URL needs to be entered in Thread Atlas.
+- **CLI selection.** If a CLI fails to start, exits during setup or cannot confirm isolation, Thread Atlas checks other installed Codex CLIs within the same one-minute deadline. Excerpts are sent only after all checks pass. An explicit `CODEX_BINARY` pins the worker to that CLI.
+- **Clearer troubleshooting.** If the available versions lack isolation support, the panel prompts you to upgrade Codex. These checks use no summary slots and do not delay individual turns. If your installation pins an older CLI, upgrade that binary or reinstall with a compatible CLI. The plugin never installs a CLI on your behalf.
 
 - For a remote Linux session, update the plugin on the server as well as on your Mac.
 - Use `thread-atlas.zip` for installation. The smaller `thread-atlas-linux-update.zip` is for the Linux in-panel updater only.
@@ -30,13 +28,11 @@ For manual installation on macOS, download **thread-atlas.zip** under Assets. Ch
 
 New installations use your ChatGPT allowance to summarize selected conversation excerpts. For local summaries only, use `sh Install.command --local-only`.
 
-## v0.33.1 更新内容
+## v0.33.2 更新内容
 
-- **单轮摘要未通过核验，只延后该轮重试。** 自动任务冷却期间，点击「补齐摘要」或「重新提炼」仍可发起一次请求。连续点击间隔至少 3 秒，手动请求计入账号用量，后续批次按设置的频率运行。
-- **倒计时随剩余时间更新。** 超过两分钟时显示小时和分钟，最后两分钟逐秒倒计时，不增加网络请求。请求失败时会区分网络、登录、超时和额度限制。
-- **区分历史回顾与本轮实施。** PR 汇总和效果分析按回答或结论展示。提炼本地摘要时会跳过残缺的 Markdown 表格片段，只有表格时按列名整理完整行。
-
-完整安装包和 Linux 更新包均已附带 MIT 许可证。
+- **Linux 远程会话的后台摘要**可沿用启动插件的 Codex 进程中的代理与 CA 证书设置，无需在插件里填写代理地址。
+- **自动选择可用的 CLI。** 候选 CLI 启动失败、准备期间提前退出或无法确认隔离时，会在原有的 60 秒内依次检查已安装的其他 Codex CLI。所有检查通过后才会发送问答。明确设置了 `CODEX_BINARY` 的安装只使用指定的 CLI。
+- **明确提示版本问题。** 现有版本不支持隔离时，面板会提示升级 Codex。这类检查不占摘要调度次数，也不会让相关轮次进入冷却。若安装时固定了旧 CLI，请升级该文件或使用兼容的 CLI 重新安装插件。插件不会自行安装或升级 CLI。
 
 - 使用 Linux 远程会话时，请在 Mac 和远程服务器上分别更新插件。
 - 手动安装使用 `thread-atlas.zip`。较小的 `thread-atlas-linux-update.zip` 仅供 Linux 面板内更新使用。

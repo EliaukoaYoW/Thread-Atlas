@@ -2743,7 +2743,9 @@ async function refresh(manual=false,regroup=false,probe=false) {
       }
     }
     refreshError.textContent = result?._meta?.reloadWarning || failedBuild
-      ? '新版暂未加载，当前界面仍可使用。请点刷新重试。' : '';
+      ? '新版暂未加载，当前界面仍可使用。请点刷新重试。'
+      : data.review==='unsupported' && !data.tasks?.some(t=>t.state==='failed' && t.message)
+        ? '当前 Codex 版本不支持后台摘要所需的隔离能力，请升级' : '';
     if (manual && !refreshError.textContent) {
       reload.classList.add('done');
       resetIcon = setTimeout(()=>reload.classList.remove('done'),1000);

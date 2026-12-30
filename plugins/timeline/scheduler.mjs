@@ -6,7 +6,7 @@ import { bindDirectory, planDirectory } from './directory.mjs';
 import { coverage, directoryPath } from './backfill.mjs';
 import { selectRounds, reviewRows, jobKeys, commitReview, refinementPlan, commitRefinement } from './review.mjs';
 import { fingerprint } from './turn-data.mjs';
-import { reviewWithCodex, failureMessage } from './review-worker.mjs';
+import { reviewWithCodex, failureMessage, IsolationFailure } from './review-worker.mjs';
 import { defaults, schedules } from './preferences.mjs';
 
 import { backgroundMode } from './background-mode.mjs';
@@ -112,7 +112,22 @@ export async function reserve(dir,now,id,turns,index,frequency=defaults.frequenc
   });
 }
 
+// No model turn was sent. Remove just this reservation under the same lock,
+// preserving earlier cooldowns and any jobs started meanwhile in other panels.
+function releaseReservation(dir,at) {
+  return ledger(dir,at,history=>{
+    const index=history.findIndex(row=>row.at===at && row.finished===undefined);
+    if (index<0) return {result:true};
+    history.splice(index,1);
+    return {save:true,result:true};
+  });
+}
+
 async function finish(dir,now,job,accepted) {
+  if (job.incompatible) {
+    if (!await job.refund) await releaseReservation(dir,job.at);
+    return;
+  }
   await ledger(dir,now,history=>{
     const row=history.find(r=>r.at===job.at);
     if (!row) return {};
@@ -126,13 +141,16 @@ async function finish(dir,now,job,accepted) {
   });
 }
 
-function start(job,rows,run) {
+function start(job,rows,run,dir) {
   const signal=AbortSignal.any([job.controller.signal,AbortSignal.timeout(60_000)]);
   // Never close over a session, transcript, or coverage index here. The only
   // thing that crosses back into the serialized MCP loop is bounded JSON.
   Promise.resolve().then(()=>run(rows,signal,job.quality,job.retry)).then(notes=>{
     if (!signal.aborted) job.notes=notes;
   }).catch(error=>{
+    job.incompatible=error instanceof IsolationFailure;
+    // The panel may close, change threads or go to sleep before the next pulse.
+    if (job.incompatible) job.refund=releaseReservation(dir,job.at).catch(()=>false);
     job.failure=failureMessage(error);
   }).finally(()=>{
     if (signal.aborted && !job.controller.signal.aborted) job.failure=failureMessage(signal.reason);
@@ -141,7 +159,7 @@ function start(job,rows,run) {
 }
 
 export function createScheduler({run=reviewWithCodex,clock=Date.now,dir=data}={}) {
-  let current,job,timer,owner;
+  let current,job,timer,owner,unsupported;
   // Two bounded, transient intents. No transcript or task queue on disk.
   // The model runs only from a matching visible panel's heartbeat.
   const tasks=new Map();
@@ -155,15 +173,19 @@ export function createScheduler({run=reviewWithCodex,clock=Date.now,dir=data}={}
     job?.controller.abort();
     job=current=undefined;
   }
-  function stop() {
+  function expire() {
     clearTimeout(timer);
     interrupt();
     tasks.clear();
     owner=undefined;
   }
+  function stop() {
+    expire();
+    unsupported=undefined;
+  }
   function renew() {
     clearTimeout(timer);
-    timer=setTimeout(stop,lease);
+    timer=setTimeout(expire,lease);
     timer.unref();
   }
   function status(id,watch) {
@@ -214,7 +236,11 @@ export function createScheduler({run=reviewWithCodex,clock=Date.now,dir=data}={}
     if (occupied(id,watch)) return 'waiting';
     if (owner && (owner.id!==id || owner.watch!==watch)) stop();
     if (!allow) { stop(); return 'paused'; }
-    if (current && (current.id!==id || now-current.last>lease)) stop();
+    if (unsupported && (unsupported.id!==id || unsupported.watch!==watch)) {
+      unsupported=undefined;
+      current=undefined;
+    }
+    if (current && (current.id!==id || now-current.last>lease)) expire();
     renew();
     if (turns.busy || turns.at(-1)?.pending) {
       // An already dispatched request may have cost allowance. Do not replay it
@@ -263,11 +289,25 @@ export function createScheduler({run=reviewWithCodex,clock=Date.now,dir=data}={}
         }
         await finish(dir,now,done,accepted);
       }
+      if (done.incompatible) {
+        // Sleep probes can outlive the lease. Keep only the panel identity and
+        // short manual click guard in memory until release or a fresh probe.
+        unsupported={id,watch,retryAt:done.at+3000};
+        current.next=Infinity;
+        return current.status='unsupported';
+      }
       if (!accepted.length) return current.status='fallback';
       current=undefined;
       return 'saved';
     }
     const task=nextTask();
+    if (unsupported) {
+      if (!task) {
+        current.next=Infinity;
+        return current.status='unsupported';
+      }
+      if (now<unsupported.retryAt) Object.assign(task,{state:'limited',next:unsupported.retryAt});
+    }
     if (task?.state==='limited' && now<task.next) return 'limited';
     if (!task && now<current.next) return current.status;
     const index=coverage(turns,source);
@@ -301,10 +341,11 @@ export function createScheduler({run=reviewWithCodex,clock=Date.now,dir=data}={}
       }
     }
     const plan=await reserve(dir,now,id,turns,index,preferences.frequency,directory,task);
+    if (plan.directory || plan.rounds?.length) unsupported=undefined;
     if (plan.directory) {
       job={...plan,rounds:['topics'],planned:['topics'],quality,grouping,
         digest:directory.digest,controller:new AbortController()};
-      start(job,directory.payload,run);
+      start(job,directory.payload,run,dir);
       return 'running';
     }
     if (!plan.rounds?.length) {
@@ -316,7 +357,7 @@ export function createScheduler({run=reviewWithCodex,clock=Date.now,dir=data}={}
     if (refinement) {
       job={...plan,planned:plan.rounds,quality,grouping,task,start:task.start,
         digest:task.digest,controller:new AbortController()};
-      start(job,refinement.payload,run);
+      start(job,refinement.payload,run,dir);
       return 'running';
     }
     const rows=reviewRows(turns,index,plan.rounds,quality,true,grouping);
@@ -327,7 +368,7 @@ export function createScheduler({run=reviewWithCodex,clock=Date.now,dir=data}={}
       job.done=true;
       return current.status='fallback';
     }
-    start(job,rows,run);
+    start(job,rows,run,dir);
     return 'running';
   }
   return {
@@ -335,7 +376,7 @@ export function createScheduler({run=reviewWithCodex,clock=Date.now,dir=data}={}
     get running() { return !!job || !!nextTask(); },
     deadline(id,revision) {
       if (!job && !nextTask() && current?.id===id && current.revision===revision &&
-          ['ready','limited'].includes(current.status)) return current.next;
+          ['ready','limited','unsupported'].includes(current.status)) return current.next;
     },
     async pulse(args) {
       const task=!job && nextTask();

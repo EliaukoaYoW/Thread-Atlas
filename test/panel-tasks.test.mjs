@@ -204,6 +204,11 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
   }
 });
 `,{mode:0o700});
+  // The real runtime constructs its own worker. Simulate an orphaned MCP
+  // process so this integration test never probes the test runner's parent.
+  const parent=process.ppid;
+  process.ppid=1;
+  t.after(()=>{process.ppid=parent;});
   const {dispatch,dispose}=await import('../plugins/timeline/runtime.mjs');
   t.after(dispose);
   const view={build:'test-build',html:''};
@@ -360,4 +365,62 @@ test('worker distinguishes completed invalid content from an actual provider err
     assert.match(q.status('fill').message,mode==='limit'?/额度/:/核验/);
     assert.doesNotMatch(JSON.stringify(q.status('fill')),/PRIVATE/);
   }
+});
+
+test('manual fill and refine surface isolation errors without recording an outage',async t=>{
+  const {IsolationFailure}=await import('../plugins/timeline/review-worker.mjs');
+  for (const task of [fill,refine]) {
+    const id='isolation-'+task.action;
+    const q=await fixture(t,id,async()=>{throw new IsolationFailure();});
+    q.request(task);
+    assert.equal(await q.pulse(),'running');
+    await tick();
+    assert.equal(await q.pulse(),'unsupported');
+    assert.equal(q.status(task.action).state,'failed');
+    assert.equal(q.status(task.action).message,'当前 Codex 版本不支持后台摘要所需的隔离能力，请升级');
+    assert.deepEqual(JSON.parse(await readFile(join(root,id,'review-budget.json'),'utf8')),[]);
+  }
+});
+
+test('an isolated probe can be retried manually after the short click guard',async t=>{
+  const {IsolationFailure}=await import('../plugins/timeline/review-worker.mjs');
+  const id='probe-again',path=join(root,id,'review-budget.json');
+  let calls=0;
+  const q=await fixture(t,id,async()=>{
+    if (++calls===1) throw new IsolationFailure();
+    return [result];
+  });
+  q.request(refine);
+  assert.equal(await q.pulse(),'running');
+  await tick();
+  assert.equal(await q.pulse(),'unsupported');
+  q.request({...refine,key:'d'.repeat(24)});
+  assert.equal(await q.pulse(),'limited');
+  assert.equal(q.status().wait,1000);
+  assert.equal(await q.pulse(),'running');
+  await tick();
+  assert.equal(await q.pulse(),'saved');
+  assert.equal(calls,2);
+  const log=JSON.parse(await readFile(path,'utf8'));
+  assert.equal(log.length,1);
+  assert.equal(log[0].failed,undefined);
+});
+
+test('an unsupported probe releases only its own reservation even if the panel closes before polling',async t=>{
+  const {IsolationFailure}=await import('../plugins/timeline/review-worker.mjs');
+  const id='close-early',path=join(root,id,'review-budget.json');
+  const prior={at:now-9000,finished:now-8000,outage:true,failed:[{key:'other',count:1}]};
+  const concurrent={at:now+4000};
+  let reject;
+  const q=await fixture(t,id,()=>new Promise((resolve,fail)=>{reject=fail;}));
+  await writeFile(path,JSON.stringify([prior]));
+  q.request(fill);
+  assert.equal(await q.pulse(),'running');
+  const log=JSON.parse(await readFile(path,'utf8'));
+  await writeFile(path,JSON.stringify([...log,concurrent]));
+  reject(new IsolationFailure());
+  await tick();
+  q.s.stop();
+  for(let i=0;i<100 && JSON.parse(await readFile(path,'utf8')).length>2;i++) await delay(5);
+  assert.deepEqual(JSON.parse(await readFile(path,'utf8')),[prior,concurrent]);
 });

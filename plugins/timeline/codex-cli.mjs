@@ -1,6 +1,7 @@
 import { accessSync, constants, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
+import { networkKeys } from './host.mjs';
 
 export const workerArgs=['app-server','--listen','stdio://','-c','forced_login_method="chatgpt"',
   '--disable','plugins','--disable','apps'];
@@ -18,20 +19,24 @@ function executable(path) {
   } catch { return false; }
 }
 
-// Resolve once per invocation, never via a shell, project-relative PATH or
-// transcript data. An explicit location must not fall back to a different CLI.
-export function findCodex({
-  env=process.env, platform=process.platform, userHome=homedir(),
+// Only summary jobs supply a parent. Installation and update commands keep
+// their own CLI selection. No shell, relative PATH or transcript-supplied path.
+export function* codexCandidates({
+  env=process.env, platform=process.platform, userHome=homedir(), parent,
   node=process.execPath, cwd=process.cwd(), check=executable
 }={}) {
   const specified=env.CODEX_BINARY;
   if (specified && specified!=='codex') {
     if (!isAbsolute(specified) || !check(specified))
       throw Error('CODEX_BINARY 必须指向可执行的 Codex CLI 绝对路径。');
-    return specified;
+    yield specified;
+    return;
   }
-  const hint=env.TIMELINE_CLI_HINT;
-  if (!specified && hint && isAbsolute(hint) && check(hint)) return hint;
+  if (!specified) {
+    for (const file of [platform==='linux' && parent,env.TIMELINE_CLI_HINT]) {
+      if (file && isAbsolute(file) && check(file)) yield file;
+    }
+  }
   const dirs=new Set();
   if (platform==='darwin' && !specified) {
     // An installer may be using a bundled Node from a relocated application.
@@ -55,15 +60,26 @@ export function findCodex({
   }
   for (const dir of dirs) {
     const file=join(dir,platform==='win32'?'codex.exe':'codex');
-    if (check(file)) return file;
+    if (!check(file)) continue;
+    yield file;
+    if (specified) return; // CODEX_BINARY=codex pins the first PATH hit.
   }
+}
+
+export function findCodex(options) {
+  const {value}=codexCandidates(options).next();
+  if (value) return value;
   throw Error('未找到 Codex CLI。请安装桌面版或 Codex CLI，或用 CODEX_BINARY 指定绝对路径。');
 }
 
 // A CLI installed by npm may start with /usr/bin/env node. Inherit neither
 // the full shell environment nor its search path in a background model job.
-export function workerEnv(home,tmp,env=process.env) {
+export function workerEnv(home,tmp,env=process.env,inherited={}) {
   const base={HOME:env.HOME || homedir(),CODEX_HOME:home,TMPDIR:tmp,LANG:'en_US.UTF-8'};
+  for (const key of networkKeys) {
+    const value=Object.hasOwn(env,key) ? env[key] : Object.hasOwn(inherited,key) ? inherited[key] : undefined;
+    if (typeof value==='string') base[key]=value;
+  }
   if (process.platform==='win32') {
     const root=env.SystemRoot || 'C:\\Windows';
     return {...base,SystemRoot:root,USERPROFILE:env.USERPROFILE||homedir(),TEMP:tmp,TMP:tmp,
