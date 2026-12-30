@@ -53,8 +53,8 @@ jobs:
           test "$tag" = "v$(node -p "require('./plugins/timeline/plugin.json').version")"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Test timeline navigation on Linux
-        run: node --test test/managed-navigation.test.mjs test/navigator.test.mjs test/markdown-navigation.test.mjs
+      - name: Test edited turns and timeline navigation on Linux
+        run: node --test test/edit-branch.test.mjs test/managed-navigation.test.mjs test/navigator.test.mjs test/markdown-navigation.test.mjs
       - name: Test update validation and settings dialog controls
         run: node --test test/updates.test.mjs test/install-update.test.mjs test/settings-dialog.test.mjs
       - name: Build and verify the Linux update archive

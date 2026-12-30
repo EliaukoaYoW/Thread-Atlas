@@ -1,7 +1,8 @@
 import { closeSync, constants, createReadStream, fstatSync, openSync, readSync } from 'node:fs';
 import { attachment, fullTurn, requestSignature, turnSignature } from './turn-data.mjs';
 import { skipRecording, unsafe } from './semantics.mjs';
-import { lstat, readdir } from 'node:fs/promises';
+import { lstat } from 'node:fs/promises';
+import { history, isEdit, locate } from './rollout.mjs';
 import { join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 
@@ -23,22 +24,6 @@ export function threadId(meta = {}) {
     throw new Error('没有收到唯一的本地会话标识。请在目标 Codex 会话里打开时间线。');
   }
   return ids[0].toLowerCase();
-}
-
-async function locate(id, root) {
-  // UUIDv7 encodes the creation time. Allow day boundaries, including a timezone change.
-  const stamp = parseInt(id.replaceAll('-', '').slice(0, 12), 16);
-  const days = [0, -1, 1].map(n => new Date(stamp + n * 86400000));
-  for (const d of days) {
-    const dir = join(root, 'sessions', ...d.toISOString().slice(0, 10).split('-'));
-    const names = await readdir(dir, { withFileTypes: true }).catch(e => {
-      if (e.code === 'ENOENT') return [];
-      throw e;
-    });
-    const file = names.find(f => f.isFile() && f.name.startsWith('rollout-') && f.name.endsWith('-' + id + '.jsonl'));
-    if (file) return join(dir, file.name);
-  }
-  throw new Error('找不到当前会话的本地记录。请确认此对话在本机运行且已保存。');
 }
 
 function messageText(item) {
@@ -146,6 +131,12 @@ export class Transcript {
   ingest({ type, timestamp, payload: p },span) {
     if (type === 'session_meta') {
       if ((p.id || p.session_id) !== this.id) throw new Error('记录与会话标识不匹配。');
+      if (this.source) {
+        for (const key of ['creator_user_id','creator_account_id']) {
+          if (p[key] && this[key] && p[key]!==this[key]) throw new Error('编辑记录与会话归属不匹配。');
+          if (p[key]) this[key]=p[key];
+        }
+      }
       this.verified = true;
       return;
     }
@@ -250,6 +241,76 @@ export class Transcript {
   }
 }
 
+// Read only the inherited prefix. Each compact turn keeps the offsets and
+// inode of its own segment, including when a later edit replaces the tail.
+async function inherit(previous,cache,base,depth) {
+  const {log}=cache;
+  const {thread_id,end_byte_offset:end,end_ordinal_exclusive:count}=base ?? {};
+  const invalid='编辑记录尚不完整，请稍后刷新时间线。';
+  if (thread_id!==log.id || !Number.isSafeInteger(end) || !Number.isSafeInteger(count) ||
+      end<0 || count<0 || (!end)!==(!count) || depth>=64) throw new Error(invalid);
+  if (!end) return;
+  const parent=await previous(end);
+  const source=log.source;
+  log.source={file:parent.file,ino:parent.ino,id:log.id};
+  const rows=await append(previous,Object.assign(parent,{log}),end,depth+1);
+  if (rows!==count || parent.offset!==end || !log.verified || log.turns.busy) throw new Error(invalid);
+  log.interrupted=null;
+  log.source=source;
+  log.verified=false;
+}
+
+async function append(previous,cache,size,depth=0) {
+  const {file,log}=cache;
+  const {id}=log;
+  let rows=0;
+  let tail = [];
+  let skipped = 0;
+  // Large attachments and internal responses frequently occupy a single
+  // line. Discard their chunks before constructing a complete JSON string.
+  const ignore = bytes => /^\s*\{\s*(?:"timestamp"\s*:\s*"[^"]+"\s*,\s*)?"type"\s*:\s*"(?:response_item|turn_context|compacted)"/.test(bytes.toString('utf8',0,144));
+  for await (const chunk of createReadStream(file, { flags:constants.O_RDONLY | constants.O_NOFOLLOW, start: cache.offset, end: size - 1 })) {
+    let start = 0;
+    for (let end; (end = chunk.indexOf(10, start)) !== -1; start = end + 1) {
+      rows++;
+      if (skipped) {
+        cache.offset += skipped+end-start+1;
+        skipped = 0;
+        continue;
+      }
+      const line = tail.length ? Buffer.concat([...tail, chunk.subarray(start, end)]) : chunk.subarray(start, end);
+      tail = [];
+      const offset = cache.offset;
+      cache.offset += line.length + 1;
+      const branch=rows===1 && offset===0 && isEdit(file);
+      if (ignore(line) && !branch) continue;
+      let event;
+      try { event = JSON.parse(line.toString()); }
+      catch { if (branch) throw new Error('无法读取编辑记录。'); continue; }
+      if (branch) {
+        if (event.type!=='session_meta' || (event.payload.id || event.payload.session_id)!==id)
+          throw new Error('编辑记录与会话标识不匹配。');
+        await inherit(previous,cache,event.payload.history_base,depth);
+      }
+      log.ingest(event,[offset,line.length]);
+    }
+    if (start < chunk.length) {
+      const rest = chunk.subarray(start);
+      if (skipped) skipped += rest.length;
+      else if (!tail.length && ignore(rest)) skipped = rest.length;
+      else if (tail.length===1 && tail[0].length<144 && ignore(Buffer.concat([tail[0],rest.subarray(0,144)]))) {
+        skipped = tail[0].length+rest.length;
+        tail = [];
+      } else tail.push(rest);
+    }
+  }
+  return rows;
+}
+
+function currentFile(root,id,file) {
+  return async()=>await locate(id,root)===file;
+}
+
 // The session can be very large. Only parse complete appended lines, retaining
 // the byte offset of the last newline so a partial UTF-8 write can be retried.
 export function createReader(root = home) {
@@ -257,7 +318,7 @@ export function createReader(root = home) {
   async function read(id,{force=false}={}) {
     if (!uuid.test(id)) throw new Error('会话标识无效。');
     const previous = recent.get(id);
-    const file = (!force && previous?.file) || await locate(id, root);
+    const file = await locate(id, root);
     let info;
     try { info=await lstat(file); }
     catch (error) {
@@ -267,42 +328,9 @@ export function createReader(root = home) {
     }
     if (!info.isFile()) throw new Error('会话文件无效。');
     const {ino,size,mtimeMs}=info;
-    const cache = !force && previous?.ino === ino && (previous.size < size || (previous.size === size && previous.mtimeMs === mtimeMs))
+    const cache = !force && previous?.file===file && previous.ino === ino && (previous.size < size || (previous.size === size && previous.mtimeMs === mtimeMs))
       ? previous : { file, ino, offset: 0, log: new Transcript(id,{file,ino,id}) };
-    if (cache.offset < size) {
-      let tail = [];
-      let skipped = 0;
-      // Large attachments and internal responses frequently occupy a single
-      // line. Discard their chunks before constructing a complete JSON string.
-      const ignore = bytes => /^\s*\{\s*(?:"timestamp"\s*:\s*"[^"]+"\s*,\s*)?"type"\s*:\s*"(?:response_item|turn_context|compacted)"/.test(bytes.toString('utf8',0,144));
-      for await (const chunk of createReadStream(file, { start: cache.offset, end: size - 1 })) {
-        let start = 0;
-        for (let end; (end = chunk.indexOf(10, start)) !== -1; start = end + 1) {
-          if (skipped) {
-            cache.offset += skipped+end-start+1;
-            skipped = 0;
-            continue;
-          }
-          const line = tail.length ? Buffer.concat([...tail, chunk.subarray(start, end)]) : chunk.subarray(start, end);
-          tail = [];
-          const offset = cache.offset;
-          cache.offset += line.length + 1;
-          if (ignore(line)) continue;
-          let event;
-          try { event = JSON.parse(line.toString()); } catch { continue; }
-          cache.log.ingest(event,[offset,line.length]);
-        }
-        if (start < chunk.length) {
-          const rest = chunk.subarray(start);
-          if (skipped) skipped += rest.length;
-          else if (!tail.length && ignore(rest)) skipped = rest.length;
-          else if (tail.length===1 && tail[0].length<144 && ignore(Buffer.concat([tail[0],rest.subarray(0,144)]))) {
-            skipped = tail[0].length+rest.length;
-            tail = [];
-          } else tail.push(rest);
-        }
-      }
-    }
+    if (cache.offset < size) await append(history(root,id,file),cache,size);
     if (!cache.log.verified) throw new Error('尚未读到当前会话的有效记录。');
     if (previous && cache!==previous) clearTimeout(previous.timer);
     recent.delete(id);
@@ -323,8 +351,12 @@ export function createReader(root = home) {
   read.stamp=id=>{
     const cached=recent.get(id);
     if (!cached) return;
+    // Edits usually follow an interruption immediately. Keep normal refresh
+    // timing briefly instead of putting the abandoned file to sleep.
+    const last=cached.log.turns.at(-1);
+    if (last?.aborted && Date.now()-last.completedAt<60_000) return;
     const {file,ino,size,mtimeMs}=cached;
-    return {file,ino,size,mtimeMs};
+    return {file,ino,size,mtimeMs,isCurrent:currentFile(root,id,file)};
   };
   read.clear=()=>{
     for (const cached of recent.values()) clearTimeout(cached.timer);

@@ -14,7 +14,7 @@ MARKET = "thread-atlas"
 LOCAL_PATH = re.compile(rb"/(?:Users/[^/\s\x00]+|home/[^/\s\x00]+|private/tmp|(?:private/)?var/folders)/")
 MODULES = """
 automatic backfill background-mode codex-cli continuity decision desktop-assistant directory focus host icon remote-identity
-lifecycle mac-locator navigate navigator overview pair preferences review-worker review runtime scheduler
+lifecycle mac-locator navigate navigator overview pair preferences review-worker review rollout runtime scheduler
 semantics server sleep summary title transcript turn-data updates install-update
 """.split()
 ASSETS = ["plugin.json", "mcp.json", "panel.html", "reveal-mac.js",

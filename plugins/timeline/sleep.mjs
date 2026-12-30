@@ -3,8 +3,8 @@ import { lstat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
 // The App bridge is request/response. Never hold its serial queue open.
-// A file event retires the idle ticket immediately. A quiet renewal only
-// consults this table, apart from an occasional lost-event metadata check.
+// A file event retires the idle ticket immediately. A quiet renewal checks
+// the active segment, with occasional metadata audits for lost events.
 const firstCheck=30_000, quietCheck=60_000, expiry=90_000, audit=300_000;
 const maxPanels=4;
 async function metadata(dir,names) {
@@ -104,6 +104,12 @@ export function createSleep({dir,listen=watch,clock=Date.now,stat=lstat,inspect=
     const now=clock();
     if (slot.revision!==revision || slot.allow!==allow || now>=slot.due || now>=slot.until || now<slot.since)
       return close(slot);
+    // A new edit segment doesn't append to the file we're watching.
+    if (slot.stamp.isCurrent) {
+      try { if (!await slot.stamp.isCurrent()) return close(slot); }
+      catch { return close(slot); }
+      if (active.get(token)!==slot) return;
+    }
     const auditDue=now>=slot.auditAt;
     if (auditDue && !await valid(slot)) return;
     if (auditDue || slot.fallback) {

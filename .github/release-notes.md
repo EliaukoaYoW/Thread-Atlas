@@ -1,8 +1,8 @@
-## What's new in v0.33.2
+## What's new in v0.33.4
 
-- **Background summaries in remote Linux chats** can reuse the proxy and CA settings of the Codex process that launched the plugin. No proxy URL needs to be entered in Thread Atlas.
-- **CLI selection.** If a CLI fails to start, exits during setup or cannot confirm isolation, Thread Atlas checks other installed Codex CLIs within the same one-minute deadline. Excerpts are sent only after all checks pass. An explicit `CODEX_BINARY` pins the worker to that CLI.
-- **Clearer troubleshooting.** If the available versions lack isolation support, the panel prompts you to upgrade Codex. These checks use no summary slots and do not delay individual turns. If your installation pins an older CLI, upgrade that binary or reinstall with a compatible CLI. The plugin never installs a CLI on your behalf.
+- **Edit and resend after stopping a reply.** On macOS and in remote Linux chats, the timeline follows the edited request and subsequent replies. If you stop without editing, the interrupted turn stays visible.
+- **Keep the history you retained.** Earlier turns and their matching summaries stay in place. Replaced messages are excluded from the timeline, search and navigation.
+- **Catch edits while idle.** The panel checks for a branch change on its regular refresh cycle, even when the previous conversation file stops changing. This check runs locally and uses no model allowance.
 
 - For a remote Linux session, update the plugin on the server as well as on your Mac.
 - Use `thread-atlas.zip` for installation. The smaller `thread-atlas-linux-update.zip` is for the Linux in-panel updater only.
@@ -28,11 +28,11 @@ For manual installation on macOS, download **thread-atlas.zip** under Assets. Ch
 
 New installations use your ChatGPT allowance to summarize selected conversation excerpts. For local summaries only, use `sh Install.command --local-only`.
 
-## v0.33.2 更新内容
+## v0.33.4 更新内容
 
-- **Linux 远程会话的后台摘要**可沿用启动插件的 Codex 进程中的代理与 CA 证书设置，无需在插件里填写代理地址。
-- **自动选择可用的 CLI。** 候选 CLI 启动失败、准备期间提前退出或无法确认隔离时，会在原有的 60 秒内依次检查已安装的其他 Codex CLI。所有检查通过后才会发送问答。明确设置了 `CODEX_BINARY` 的安装只使用指定的 CLI。
-- **明确提示版本问题。** 现有版本不支持隔离时，面板会提示升级 Codex。这类检查不占摘要调度次数，也不会让相关轮次进入冷却。若安装时固定了旧 CLI，请升级该文件或使用兼容的 CLI 重新安装插件。插件不会自行安装或升级 CLI。
+- **中断后编辑重发。** Mac 本地和 Linux 远程会话都会跟随修改后的提问，继续显示新回答和后续轮次。只中断、没有编辑的记录仍会保留。
+- **保留编辑前的历史。** 编辑点之前的轮次和匹配的摘要继续沿用。已被替换的消息不再出现在时间线、搜索结果或定位目标中。
+- **空闲时也能识别编辑。** 即使原会话文件停止更新，面板也会在原有刷新周期内检查分支变化。检查在本地完成，不消耗模型额度。
 
 - 使用 Linux 远程会话时，请在 Mac 和远程服务器上分别更新插件。
 - 手动安装使用 `thread-atlas.zip`。较小的 `thread-atlas-linux-update.zip` 仅供 Linux 面板内更新使用。
