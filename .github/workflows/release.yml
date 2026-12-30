@@ -92,7 +92,9 @@ jobs:
         if: steps.pending.outputs.build
         run: |
           set -euo pipefail
-          if ! npm test 2>&1 | tee "$RUNNER_TEMP/plugin-tests.log"; then
+          # Run the full suite one file at a time on the shared macOS runner.
+          # The scheduler tests still race concurrent reservations within a file.
+          if ! node --test --test-concurrency=1 test/*.test.mjs 2>&1 | tee "$RUNNER_TEMP/plugin-tests.log"; then
             grep -E '^(✖|not ok) ' "$RUNNER_TEMP/plugin-tests.log" | head -5 | sed 's/^/::error::/' || true
             exit 1
           fi
