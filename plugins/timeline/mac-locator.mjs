@@ -43,7 +43,7 @@ export function createMacLocator({start=launch,idleMs=20000,timeoutMs=8500}={}) 
     child.once('close',failed);
     const output=createInterface({input:child.stdout,crlfDelay:Infinity});
     output.on('line',line=>{
-      const progress=/^(page-limit|history-loading):([1-9]\d{0,8})$/.exec(line);
+      const progress=/^(page-limit|history-loading|followup):([1-9]\d{0,8})$/.exec(line);
       if (!worker.resolve || (!progress && !statuses.has(line))) return failed();
       clearTimeout(worker.timer);
       worker.resolve(progress ? {status:progress[1],near:Number(progress[2])} : line);

@@ -8,7 +8,7 @@ import { fullTurn, imageOnly, revisionOf, rangeSignature, turnSignature, request
 export { fingerprint, turnSignature } from './turn-data.mjs';
 import { focusNote, headline, inspectionTitle, titleIssue } from './title.mjs';
 
-import { classify, informationKind, reportNote, prose, tableRow, confirmedCause, failed, openIssue, unresolved, passed, conjecture, suggestion, resolveStatus,
+import { classify, informationKind, reportNote, prose, tableRow, confirmedCause, failed, openIssue, unresolved, passed, conjecture, suggestion, resolveStatus, joinFacts,
   measurements, finding, methodScore, reporting, unsafe } from './semantics.mjs';
 
 export const states = ['已处理', '已验证', '仅建议', '待跟进', '已答复', '已中断', '进行中'];
@@ -75,8 +75,6 @@ const pause = /先不(?:做|用|改|实施|执行|处理|采用)|暂(?:不|缓)(
 const explicitMethod = /^(?:修复方案|实际采用的?方案|已采用方案|最终方案|实际改动|修复方式|修复方法|实现方式|采用方法|最终选择|解决方案|方案|方法)[：:]\s*/;
 const followEvidence = /^(?:再测|继续验证|复测|测试|结果|验证|回归|现在呢|还会|再检查)/;
 const trimLabel = s => s.replace(/^(?:结论|结果|验证结果|验证|剩余事项|未决|待办)[：:]\s*/,'');
-const joinFacts = (a,b) => a && b && a !== b ? a +
-  (/[。！？；，：]$/.test(a) ? '' : /[.!?;]$/.test(a) ? ' ' : '。') + b : a || b || '';
 const sentences=xs=>xs.reduce(joinFacts,'');
 const techNames=s=>s.replace(/(?:微软)?视窗(?:平台|系统|操作系统)/g,'Windows').replace(/\bGithub\b/g,'GitHub');
 function decisionFor(t,action,title='') {

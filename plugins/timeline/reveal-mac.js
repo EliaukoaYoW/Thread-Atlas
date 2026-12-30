@@ -126,8 +126,9 @@ function jumpByMessage(main,region,guide,phrase,env,deadline,buttons,[lo,hi]) {
         const numbers=rows.users.map(n=>userNumber(n,guide,read,children)).filter(Boolean);
         if (!numbers.length || numbers.some((n,i)=>i && n<=numbers[i-1])) continue;
         const last=numbers[numbers.length-1];
-        if (guide.round>last && guide.round-last<=hi-position) {
-          next=position+(guide.round-last);
+        if (guide.prompt>last && position<hi) {
+          // A partially collapsed rail can have fewer buttons than bubbles.
+          next=Math.min(hi,position+guide.prompt-last);
           break;
         }
       } catch (error) {if (error.message!=='stale') throw error;}
@@ -200,7 +201,7 @@ function visibleRows(region,read,children) {
 
 // A later message can quote the entire question. Only count complete
 // matching user rows. Never select a quote inside a longer row or a reply.
-function matchQuestion(users,phrase,stamp,read,children,deadline) {
+function matchQuestion(users,phrase,stamp,read,children,deadline,preferPhrase=false) {
   let match=null;
   for (const row of users) {
     const stack=[row];
@@ -211,7 +212,7 @@ function matchQuestion(users,phrase,stamp,read,children,deadline) {
       if (role==='AXStaticText') {
         const value=read(node,'AXValue');
         if (typeof value!=='string' || !value.trim()) continue;
-        if (!target) target=node;
+        if (!target || (preferPhrase && value.includes(phrase))) target=node;
         text+=value;
         if (text.length>8192) break;
       } else if (role!=='AXWebArea' && !skip.includes(role)) {
@@ -360,9 +361,9 @@ function inView(region,node,frame) {
 
 // Older and newer blocks may coexist, separated by a loader. Its position
 // relative to verified user messages tells us which turns are still missing.
-function missingBlock(rows,identified,round,env) {
+function missingBlock(rows,identified,prompt,env,followups) {
   const {read,children,same=(a,b)=>a===b}=env;
-  const right=identified.findIndex(x=>x.number>round);
+  const right=identified.findIndex(x=>x.number>prompt);
   if (right<1) return null;
   const before=identified[right-1],after=identified[right];
   const leftIndex=rows.items.findIndex(n=>same(n,before.node));
@@ -376,9 +377,13 @@ function missingBlock(rows,identified,round,env) {
       marker=node;
     }
   }
+  // No loaded original between two ordered rows. Hand the matching
+  // ordinal back to the reader; no scroll is allowed on this hint alone.
+  if (!marker && leftIndex>=0 && rightIndex>leftIndex && followups?.includes(after.number))
+    return {related:after.number};
   // No labelled spinner: expose a boundary, never synthesize a wheel event.
   // A named control may appear only after the boundary has entered view.
-  const fromLeft=round-before.number<after.number-round;
+  const fromLeft=prompt-before.number<after.number-prompt;
   const closest=(fromLeft ? before : after).node;
   return {node:marker || closest,left:before.number,right:after.number,
     passive:true,alternate:closest};
@@ -393,8 +398,8 @@ function waitForBlock(block,region,guide,env) {
   if (!held || held.left!==left || held.right!==right) {
     // If one side of a gap stays pinned, report progress on the moving
     // side so the panel doesn't time out while more pages are arriving.
-    const near=left && (!right || held?.right===right || (!held && guide.round-left<right-guide.round)) ? left : right;
-    held=env.boundary={region,round:guide.round,left,right,near,until:Date.now()+11000,
+    const near=left && (!right || held?.right===right || (!held && guide.prompt-left<right-guide.prompt)) ? left : right;
+    held=env.boundary={region,prompt:guide.prompt,left,right,near,until:Date.now()+11000,
       exposed:false,attempts:0,next:0,passive:block.passive};
   }
   if (!current()) return {status:'inactive'};
@@ -430,11 +435,14 @@ function waitForBlock(block,region,guide,env) {
 // past the target. Allow one correction from the other side.
 function pageToText(region,phrase,guide,env,deadline,main) {
   const {read,children,current,scroll,pause,same=(a,b)=>a===b}=env;
+  // Compare user-message ordinals throughout paging. Several different
+  // rows can belong to one execution. A repeated ordinal is still unsafe.
+  const {prompt}=guide;
   let direction=0,lastEdge=null,repeated=0,corrected=false,waitingUntil=0;
   const started=Date.now();
   let near=0;
   const held=env.boundary;
-  if (held && (held.round!==guide.round || !same(held.region,region) || started>=held.until))
+  if (held && (held.prompt!==prompt || !same(held.region,region) || started>=held.until))
     env.boundary=null;
   const progress=reason=>({status:env.sliced && near ? reason+':'+near : reason});
   const miss=reason=>({status:env.sliced ? reason : 'not-loaded'});
@@ -444,9 +452,10 @@ function pageToText(region,phrase,guide,env,deadline,main) {
     if (!current()) return {status:'inactive'};
     let rows=visibleRows(region,read,children);
     if (rows && guide.question) {
-      const match=matchQuestion(rows.users,phrase,guide.question,read,children,deadline);
+      const match=matchQuestion(rows.users,phrase,guide.question,read,children,deadline,guide.mountedOnly);
       if (match.status!=='not-loaded') {env.boundary=null;return match;}
     }
+    if (guide.mountedOnly) return {status:'not-loaded'};
     let identified=rows ? rows.users.map(node=>({node,number:userNumber(node,guide,read,children)})).filter(x=>x.number) : [];
     if (!identified.length && env.sliced) {
       const answer=answerPosition(region,rows,guide,env,deadline);
@@ -466,14 +475,21 @@ function pageToText(region,phrase,guide,env,deadline,main) {
     const ordered=shuffled ? visualOrder(identified,env.frame) : identified;
     if (ordered) identified=ordered;
     const numbers=identified.map(x=>x.number);
-    const down=guide.round>numbers[numbers.length-1];
-    const between=!down && guide.round>=numbers[0];
+    const down=prompt>numbers[numbers.length-1];
+    const between=!down && prompt>=numbers[0];
     const previous=near;
     near=down?numbers[numbers.length-1]:numbers[0];
     if (env.sliced) env.lastKnown=near;
     const items=down ? rows.items.slice().reverse() : rows.items;
     let edge=shuffled ? identified[down?identified.length-1:0].node :
-      items.find(n=>['AXGroup','AXStaticText','AXHeading','AXList'].includes(read(n,'AXRole')));
+      items.find(n=>{
+        const role=read(n,'AXRole');
+        if (!['AXGroup','AXStaticText','AXHeading','AXList'].includes(role)) return false;
+        // The host pins a separate copy of the latest turn after the
+        // virtual rows. Exposing that wrapper would jump to the end.
+        return !down || role!=='AXGroup' ||
+          !(read(n,'AXDOMClassList')||[]).some(c=>['absolute','fixed','sticky'].includes(c));
+      });
     const boundary=edge && loadingEarlier(edge,read,children);
     // A downward hop should expose a question ahead of the reader, not
     // the last answer's controls or a pinned tail below the current page.
@@ -488,7 +504,7 @@ function pageToText(region,phrase,guide,env,deadline,main) {
     }
     repeated=edge && lastEdge && previous===near && same(lastEdge,edge) ? repeated+1 : 0;
     if (env.pressMessage && guide.question && !env.triedRail &&
-        (shuffled || !edge || between || boundary || repeated || identified[0].reply || Math.abs(guide.round-near)>2)) {
+        (shuffled || !edge || between || boundary || repeated || identified[0].reply || Math.abs(prompt-near)>2)) {
       env.triedRail=true;
       const buttons=messageRail(main,region,env,Math.min(deadline,Date.now()+550));
       const range=buttons && railRange(guide,buttons.length);
@@ -507,7 +523,7 @@ function pageToText(region,phrase,guide,env,deadline,main) {
       // The reply at the destination is not the user bubble. Bring the
       // adjacent boundary into view once and reacquire the list.
       if (!env.boundary?.reply) {
-        env.boundary={region,round:guide.round,reply:true,until:Date.now()+2500};
+        env.boundary={region,prompt,reply:true,until:Date.now()+2500};
         if (!current()) return {status:'inactive'};
         if (scroll(identified[0].node)!==0) return {status:'no-scroll'};
         pause();pause();
@@ -515,7 +531,7 @@ function pageToText(region,phrase,guide,env,deadline,main) {
       }
       return miss('empty-page');
     }
-    if (between && numbers.includes(guide.round)) return miss('text-mismatch');
+    if (between && numbers.includes(prompt)) return miss('text-mismatch');
     if (!edge) return miss('no-edge');
     if (direction && (direction>0)!==down) {
       if (corrected) return miss('unstable-page');
@@ -523,8 +539,9 @@ function pageToText(region,phrase,guide,env,deadline,main) {
     }
     direction=down ? 1 : -1;
     if (env.sliced) {
-      const gap=between ? missingBlock(rows,identified,guide.round,env) :
+      const gap=between ? missingBlock(rows,identified,prompt,env,guide.followups) :
         boundary ? {node:edge,left:down?near:0,right:down?0:near} : null;
+      if (gap?.related) return {status:'followup:'+gap.related};
       if (gap) return waitForBlock(gap,region,guide,env);
     }
     if (between) return miss('page-gap');
@@ -582,10 +599,10 @@ function macSession(win,env) {
     return 'prepared';
   }
   function find(phrase,guide) {
-    if (guide?.begin || guide?.round!==env.railRound || Date.now()-env.railTime>35000) {
+    if (guide?.begin || guide?.prompt!==env.railPrompt || Date.now()-env.railTime>35000) {
       env.triedRail=false;
       env.boundary=null;
-      env.railRound=guide?.round;
+      env.railPrompt=guide?.prompt;
       env.railTime=Date.now();
     }
     env.lastKnown=0;
@@ -628,7 +645,7 @@ function macSession(win,env) {
       match=pageToText(region,phrase,guide,env,Math.min(deadline,Date.now()+4800),view.main);
     if (!match.target) return match.status;
     if (match.row) {
-      match=matchQuestion([match.row],phrase,stamp,read,children,deadline);
+      match=matchQuestion([match.row],phrase,stamp,read,children,deadline,guide.mountedOnly);
       if (!match.target) return env.sliced && match.status==='not-loaded' ? 'stale-rows' : match.status;
     } else {
       const text=read(match.target,'AXValue');
@@ -649,7 +666,7 @@ function macSession(win,env) {
         const updated=threadRegion(view.main,read,children,deadline);
         if (!updated || !env.same(region,updated)) return 'inactive';
         const rows=visibleRows(region,read,children);
-        const found=rows && matchQuestion(rows.users,phrase,stamp,read,children,deadline);
+        const found=rows && matchQuestion(rows.users,phrase,stamp,read,children,deadline,guide.mountedOnly);
         if (found?.status==='ambiguous') return 'ambiguous';
         const visible=found?.target && inView(region,found.target,env.frame);
         if (visible && seen) return 'revealed';

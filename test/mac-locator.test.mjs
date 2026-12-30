@@ -200,9 +200,199 @@ async function navigationFixture() {
     scroll:n=>{moves.push(n);return 0;},
     pressMessage:n=>{presses.push(n);return 0;}};
   const session=open(win,env);
-  const jump=(n,begin=false)=>locateRound('chat',turns,{...references('chat',turns,n,n)[0],begin},(q,g)=>session.find(q,g));
+  const jump=(n,begin=false,slots)=>locateRound('chat',turns,
+    {...references('chat',turns,n,n,undefined,slots)[0],begin},(q,g)=>{
+      const line=session.find(q,g);
+      const related=/^followup:(\d+)$/.exec(line);
+      return related ? {status:'followup',near:Number(related[1])} : line;
+    });
   return {jump,presses,moves,rail,region,main,buttons,env,bubble,turns};
 }
+
+// An execution can span several independently mounted user bubbles.
+// Exercise real transcript boundaries, including replies to choice dialogs.
+function steer(f,round,extra) {
+  const first=f.turns[round-1].question;
+  const log=new Transcript('chat');
+  log.ingest({type:'session_meta',payload:{id:'chat'}});
+  const send=payload=>log.ingest({type:'event_msg',timestamp:'2026-12-01T00:00:00Z',payload});
+  send({type:'task_started',turn_id:'task'});
+  send({type:'user_message',message:first});
+  for (const input of extra) send({type:'user_message',message:typeof input==='string'?input:
+    '<send_user_message_question_reply>'+JSON.stringify([input])+'</send_user_message_question_reply>'});
+  send({type:'task_complete',turn_id:'task',last_agent_message:'处理完成'});
+  f.turns[round-1]=log.turns[0];
+  return [first,...extra.map(x=>x.answer ?? x)].map(value=>{
+    const row=f.bubble(round);
+    row.children[0].AXValue=value;
+    return row;
+  });
+}
+
+test('a page of original, confirmation and correction messages supports jumps in both directions',async()=>{
+  const f=await navigationFixture();
+  f.main.children=[f.region];
+  const a=steer(f,4,[{answer:'可以，已经切回当前页面'}]);
+  const b=steer(f,5,[{answer:'停在边界再继续加载'},{answer:'改为使用已有的权限'}]);
+  for (const [from,to,round,edge] of [[b,a,4,b[0]],[a,b,5,a[1]]]) {
+    f.region.children=from;
+    f.env.scroll=node=>{f.moves.push(node);if (node===edge) f.region.children=to;return 0;};
+    assert.equal((await f.jump(round,true)).status,'revealed');
+    assert.deepEqual(f.moves.splice(0),[edge,to[0].children[0]]);
+  }
+  assert.equal(f.turns.length,10);
+  assert.deepEqual(f.presses,[]);
+});
+
+test('paging down from a correction avoids the pinned latest message below the virtual window',async()=>{
+  const f=await navigationFixture();
+  f.main.children=[f.region];
+  const [first,choice]=steer(f,4,[{answer:'确认后继续'}]);
+  const reply={AXRole:'AXGroup',AXDOMClassList:['markdown-prose-text']};
+  const pinned={AXRole:'AXGroup',AXDOMClassList:['absolute','inset-x-0'],children:[f.bubble(10)]};
+  const next=f.bubble(5);
+  f.region.children=[first,choice,reply,pinned];
+  f.env.scroll=node=>{
+    f.moves.push(node);
+    if (node===reply) f.region.children=[next];
+    if (node===pinned) f.region.children=[f.bubble(10)];
+    return 0;
+  };
+  assert.equal((await f.jump(5,true)).status,'revealed');
+  assert.deepEqual(f.moves,[reply,next.children[0]]);
+});
+
+function confirmedRow(row,prompt) {
+  row.children.unshift({AXRole:'AXStaticText',AXValue:prompt});
+  return row;
+}
+
+test('the Mac pipe only rechecks a reported follow-up when it belongs to the selected problem',async t=>{
+  const f=await navigationFixture();
+  const prompt='是否需要按当前配置重试后台整理？';
+  const answer='保留当前配置，暂时不要重试';
+  steer(f,5,[{question:prompt,answer}]);
+  const {jobs,client}=mock(t);
+  const [link]=references('chat',f.turns,5,5);
+  const invalid=locateRound('chat',f.turns,link,client.reveal);
+  jobs[0].stdout.write('followup:7\n');
+  assert.equal((await invalid).status,'not-loaded');
+  assert.equal(jobs[0].writes.length,1);
+  const valid=locateRound('chat',f.turns,link,client.reveal);
+  const written=once(jobs[0].stdin,'data');
+  jobs[0].stdout.write('followup:6\n');
+  await written;
+  const [phrase,data]=jobs[0].writes.at(-1).split('\t');
+  const route=JSON.parse(data);
+  assert.equal(route.mountedOnly,true);
+  assert.equal(route.prompt,6);
+  assert.equal(route.question[0],prompt.length+answer.length);
+  assert.ok(answer.includes(decodeURIComponent(phrase)));
+  assert.ok(!data.includes(prompt) && !data.includes(answer));
+  jobs[0].stdout.write('revealed\n');
+  assert.equal((await valid).matchedRole,'确认');
+});
+
+test('a host that only renders a correction still lands on the exact question and answer of that issue',async()=>{
+  const f=await navigationFixture();
+  f.main.children=[f.region];
+  const prior={question:'现在能进行前台验证吗？',answer:'可以，已经切回当前页面'};
+  const change={question:'别的客户端也需要这项功能吗？',answer:'不是只改这一处，也要支持其他客户端'};
+  const [,before]=steer(f,4,[prior]);
+  const [first,,last]=steer(f,5,[{question:'确认方案吗？',answer:'可以继续处理了'},change]);
+  const reply=last.children[0];
+  f.region.children=[confirmedRow(before,prior.question),confirmedRow(last,change.question)];
+  const result=await f.jump(5,true);
+  assert.equal(result.status,'revealed');
+  assert.equal(result.matchedRole,'修改');
+  assert.deepEqual(f.moves.splice(0),[reply]);
+  assert.ok(!JSON.stringify(f.turns[4].trace).includes(change.question));
+  assert.ok(!f.turns[4].question.includes(change.question));
+  f.region.children.splice(1,0,first);
+  assert.deepEqual(await f.jump(5,true),{status:'revealed'});
+  assert.deepEqual(f.moves,[first.children[0]]);
+});
+
+test('a follow-up cannot replace another issue, a mismatched choice, a stale row or a loading block',async()=>{
+  const f=await navigationFixture();
+  f.main.children=[f.region];
+  const option={question:'要保留这个筛选条件以便下次使用吗？',answer:'请保留我设置的筛选条件'};
+  const [,choice]=steer(f,5,[option]);
+  const reply=choice.children[0];
+  const prior=f.bubble(4);
+  confirmedRow(choice,option.question);
+  const spinner={AXRole:'AXGroup',AXSubrole:'AXApplicationStatus',
+    children:[{AXRole:'AXStaticText',AXValue:'正在加载更早的消息…'}]};
+  f.region.children=[prior,spinner,choice];
+  assert.equal((await f.jump(5,true)).status,'history-loading:6');
+  assert.deepEqual(f.moves.splice(0),[spinner]);
+  f.region.children=[prior,choice];
+  choice.children[0].AXValue=option.question+'额外文字';
+  assert.notEqual((await f.jump(5,true)).status,'revealed');
+  assert.deepEqual(f.moves,[]);
+  choice.children[0].AXValue=option.question;
+  const [link]=references('chat',f.turns,5,5);
+  let attempts=0;
+  const missing=await locateRound('chat',f.turns,link,(text,g)=>{
+    attempts++;
+    assert.ok(!JSON.stringify(g).includes(option.answer));
+    if(attempts===1) return {status:'followup',near:g.prompt+1};
+    assert.equal(g.mountedOnly,true);
+    return 'not-loaded';
+  });
+  assert.equal(attempts,2);
+  assert.notEqual(missing.status,'revealed');
+  assert.notEqual(missing.phrase,option.answer);
+  const [,sibling]=steer(f,6,['另一个任务：设计首页图标']);
+  f.region.children=[f.bubble(3),sibling];
+  assert.notEqual((await f.jump(6,true)).status,'revealed');
+  assert.ok(!f.moves.includes(reply) && !f.moves.includes(sibling.children[0]));
+});
+
+test('a lone follow-up steers back to its original, and an independent request can be reached from the original',async()=>{
+  const f=await navigationFixture();
+  f.main.children=[f.region];
+  const [first,amend,second]=steer(f,3,['补充检查加载边界','另一个任务：设计首页图标']);
+  f.region.children=[amend];
+  f.env.scroll=node=>{f.moves.push(node);if(node===amend) f.region.children=[first];return 0;};
+  assert.equal((await f.jump(3,true)).status,'revealed');
+  assert.deepEqual(f.moves.splice(0),[amend,first.children[0]]);
+  f.env.scroll=node=>{f.moves.push(node);if(node===first) f.region.children=[second];return 0;};
+  const result=await f.jump(3,true,{3:2});
+  assert.equal(result.status,'revealed');
+  assert.deepEqual(f.moves,[first,second.children[0]]);
+});
+
+test('actual inversions, repeated rows and a false whole-message match still stop paging',async()=>{
+  const f=await navigationFixture();
+  f.main.children=[f.region];
+  f.turns[4].question='输入框焦点被按钮意外抢走的修正';
+  const [first,amend]=steer(f,5,['补充窗口宽度限制']);
+  for (const rows of [[amend,first],[first,first],[first,amend,f.bubble(3)]]) {
+    f.region.children=rows;
+    assert.equal((await f.jump(1,true)).status,'row-order');
+  }
+  f.region.children=[first,amend];
+  first.children[0].AXValue+='。这段引用不属于原问题';
+  assert.equal((await f.jump(5,true)).status,'text-mismatch');
+  assert.deepEqual(f.moves,[]);
+});
+
+test('a partially expanded host rail can correct a landing with two messages in the same turn',async()=>{
+  const f=await navigationFixture();
+  const first=steer(f,2,['继续核对上一条输入']);
+  steer(f,8,['注意保留原有设置']);
+  f.buttons.push({AXRole:'AXButton',AXEnabled:true,AXTitle:'跳转到用户消息 11'});
+  const target=f.bubble(3);
+  f.env.pressMessage=b=>{
+    f.presses.push(b);
+    f.region.children=b===f.buttons[2]?first:[target];
+    return 0;
+  };
+  assert.equal((await f.jump(3,true)).status,'revealed');
+  assert.deepEqual(f.presses,[f.buttons[2],f.buttons[3]]);
+  assert.deepEqual(f.moves,[target.children[0]]);
+});
 
 test('a viewport with only escaped turns 122 and 123 can page to 111 without relying on an answer',async()=>{
   const f=await navigationFixture();
@@ -345,6 +535,22 @@ test('jump hints distinguish travel from waiting for history and do not estimate
     {status:'page-limit',near:90},{status:'history-loading',near:60},{status:'revealed'}
   ][n-1]);
   assert.deepEqual(messages,['正在前往第 20 轮（已到第 90 轮附近）','等待更早消息（已到第 60 轮附近）']);
+});
+
+test('progress counts messages inside the destination but the panel displays only execution numbers',async()=>{
+  const f=await navigationFixture();
+  steer(f,2,['补充一个展示条件']);
+  steer(f,5,['请修改样式配色','同时保留快捷键']);
+  const [link]=references('chat',f.turns,5,5);
+  const replay=await followFixture(5,n=>locateRound('chat',f.turns,link,(_,g)=>{
+    assert.deepEqual([g.round,g.rounds,g.prompt,g.prompts],[5,10,6,13]);
+    return n===4?'revealed':{status:'page-limit',near:10-n};
+  }));
+  assert.equal(replay.result.status,'revealed');
+  assert.equal(replay.calls,4);
+  assert.match(replay.messages[0],/第 6 轮附近/);
+  assert.match(replay.messages[1],/第 5 轮/);
+  assert.doesNotMatch(replay.messages.join(''),/第 [789] 轮/);
 });
 
 test('a moving viewport can take over 42 steps, but a timeout or oscillation still stops',async()=>{

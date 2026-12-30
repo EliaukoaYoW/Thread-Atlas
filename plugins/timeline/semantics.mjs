@@ -1,5 +1,8 @@
 import { topicHint } from './overview.mjs';
 
+export const joinFacts = (a,b) => a && b && a !== b ? a +
+  (/[。！？；，：]$/.test(a) ? '' : /[.!?;]$/.test(a) ? ' ' : '。') + b : a || b || '';
+
 // The live model, manual refinement and the offline summarizer share these
 // meanings. Keep the original action/outcome wire keys for installed clients.
 export const kinds = ['修复','开发','排查','选型','咨询','其他'];

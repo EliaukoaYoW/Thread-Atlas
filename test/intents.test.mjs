@@ -42,6 +42,126 @@ const a1='登录接口超时已修复，回归测试通过。',a2='首页图标�
 const both=()=>conversation(start('a'),user(q1),user(q2),done(a1+a2));
 const roles=c=>c.trace?.map(e=>e.role);
 
+test('a pushed ref and a running job are not two achievements after a completed release',()=>{
+  const t=conversation(start('a'),user('修复启动时的回退'),choice('验证通过后重装测试环境'),
+    done('已修复启动回退并重装测试环境。'),
+    start('b'),user('提交并推送，发布到 GitHub 上去'),
+    agent('main 和 v1.2.0 标签都已推送到提交 abc1234。'),
+    agent('GitHub 的 main 检查已通过，标签对应的发布任务也已开始运行。'),
+    done('已提交、推送并发布至 GitHub。发布验证通过。'));
+  const notes=t.map((turn,i)=>({round:i+1,signature:turnSignature(turn),kind:'修复',
+    question:'启动回退修复',action:'',outcome:turn.answer,state:'已处理',previous:i?turnSignature(t[0]):undefined}));
+  const [n]=organize(t,[],[],notes);
+  assert.deepEqual(members(n),[1,2]);
+  assert.deepEqual(roles(n),['原请求','确认']);
+  assert.equal(n.milestone,undefined);
+  assert.match(n.history[2],/推送并发布/);
+  assert.equal(t[1].trace[0].reports.length,2,'keep the original evidence and signatures intact');
+});
+
+test('a status check followed by a running job is not a completed delivery, even before steering',()=>{
+  const t=conversation(start('a'),user('请发布预览版本'),
+    agent('代码检查已通过，发布任务已开始运行。'),user('补充一下，需要发布地址'),
+    done('发布尚未结束。'));
+  const [n]=organize(t);
+  assert.deepEqual(roles(n),['原请求','补充']);
+  assert.equal(n.milestone,undefined);
+});
+
+test('one round keeps both missing outputs under a single milestone and preserves a later correction',()=>{
+  const turns=conversation(start('a'),user('导出月报和明细'),
+    agent('已导出月报 PDF。'),agent('已导出月报 PDF。'),agent('已导出明细 CSV。'),
+    user('补充一下，核对一下数据'),done('数据核对通过。'));
+  const [n]=organize(turns);
+  assert.deepEqual(roles(n),['原请求','阶段成果','补充']);
+  assert.equal(n.trace[1].text,'已导出月报 PDF。已导出明细 CSV。');
+  assert.equal(n.milestone,n.trace[1].text);
+  assert.deepEqual(organize(turns),[n],'projection must not mutate cached events');
+  const [edited]=organize(conversation(start('a'),user('导出月报'),
+    agent('已导出月报 PDF。'),user('改为 XLSX'),agent('月报已导出为 XLSX。'),
+    user('补充一下，检查数据'),done('数据核对通过。')));
+  assert.deepEqual(roles(edited),['原请求','此前汇报','修改','阶段成果','补充']);
+  assert.equal(edited.milestone,'月报已导出为 XLSX。');
+});
+
+test('a push not covered by the final reply and a separate delivery stay visible',()=>{
+  const [n]=organize(conversation(start('a'),user('推送修复后备份数据'),
+    agent('修复分支已推送到提交 abc1234。'),agent('已备份客户数据。'),
+    user('补充，检查压缩包'),done('已检查压缩包。')));
+  assert.match(n.milestone,/已推送.*已备份/);
+  assert.equal(roles(n).filter(role=>role==='阶段成果').length,1);
+});
+
+test('additional confirmations keep the active results together without mixing in withdrawn output',()=>{
+  const t=conversation(start('report'),user('请生成财务报表'),agent('已生成财务报表 PDF。'),
+    user('改成电子表格'),agent('已导出财务报表 XLSX。'),choice('同时备份到归档目录'),
+    agent('财务报表已备份。'),user('再核对总金额'),done('总金额核对完成。'));
+  const [card]=organize(t);
+  assert.deepEqual(roles(card),['原请求','此前汇报','修改','确认','阶段成果','补充']);
+  assert.match(card.trace[1].text,/PDF/);
+  assert.equal(card.milestone,'已导出财务报表 XLSX。财务报表已备份。');
+  assert.equal(card.trace[4].text,card.milestone);
+  assert.doesNotMatch(card.milestone,/PDF/);
+});
+
+test('a running step cannot mask an independent completed output or a specifically requested revision',()=>{
+  for (const message of ['导入任务已开始运行，已备份凭证清单。','已备份凭证清单，导入任务已开始运行。']) {
+    const [n]=organize(conversation(start('a'),user('备份凭证清单后导入'),agent(message),
+      user('补充导入错误提示'),done('已添加错误提示。')));
+    assert.match(n.milestone,/已备份凭证清单/);
+    assert.doesNotMatch(n.milestone,/已开始/);
+  }
+  for (const [goal,answer] of [
+    ['推送并给我提交号','已推送并发布。'],
+    ['推送两个版本','已推送 v2.0.0。']
+  ]) {
+    const [card]=organize(conversation(start('a'),user(goal),agent('v1.0.0 标签已推送到提交 abc1234。'),
+      user('补充一下，请确认发布结果'),done(answer)));
+    assert.match(card.milestone,/abc1234/);
+  }
+  const [n]=organize(conversation(start('push'),user('推送标签并备份清单'),
+    agent('已推送标签并备份清单。'),user('补充，给出发布结果'),done('已推送并发布。')));
+  assert.match(n.milestone,/备份清单/);
+});
+
+test('a clarification stays live through both a choice and free-form steering, without creating a new execution',()=>{
+  for (const reply of [item('AgentMessage','要继续验证吗？','final_answer'),agent('要继续验证吗？','final_answer')]) {
+    const log=new Transcript(id);
+    log.ingest(meta);
+    for (const input of [start('one'),user(q1),reply,choice('可以，继续验证'),user('还有为什么登录接口会超时呢？'),reply,choice('已切回，可以实测')]) {
+      log.ingest(event(input));
+      if (input.type==='task_started') continue;
+      assert.equal(log.turns.length,1);
+      assert.deepEqual(organize(log.turns).map(n=>n.state),['进行中']);
+    }
+    log.ingest(event(done(a1)));
+    assert.equal(log.turns[0].promptCount,4);
+    assert.equal(log.turns[0].pending,false);
+    assert.equal(log.turns[0].answer,a1);
+    assert.notEqual(organize(log.turns)[0].state,'进行中');
+    log.ingest(event(start('two')));
+    log.ingest(event(user(q2)));
+    assert.deepEqual(log.turns.map(t=>t.pending),[false,true]);
+  }
+});
+
+test('a new execution seals a prior final reply even in logs missing the terminal event',async t=>{
+  const prior=item('AgentMessage',a1,'final_answer');
+  assert.equal(conversation(user(q1),prior)[0].pending,false);
+  const path=await mkdtemp(join(tmpdir(),'timeline-boundary-'));
+  t.after(()=>rm(path,{recursive:true,force:true}));
+  const folder=join(path,'sessions','2026','12','30');
+  await mkdir(folder,{recursive:true});
+  const rows=[meta,...[start('one'),user(q1),prior,start('two'),user(q2)].map(event)];
+  await writeFile(join(folder,'rollout-check-'+id+'.jsonl'),rows.map(e=>JSON.stringify(e)+'\n').join(''));
+  const read=createReader(path);
+  try {
+    const turns=await read(id);
+    assert.deepEqual(turns.map(t=>t.pending),[false,true]);
+    assert.equal(fullTurn(turns[0]).answer,a1);
+  } finally {read.clear();}
+});
+
 test('in-flight completion survives a supplement, without replacing the final answer or signing a new execution',()=>{
   for (const report of [agent(a1),item('AgentMessage',a1,'commentary'),item('AgentMessage',a1,'final_answer')]) {
     const t=conversation(start('one'),user(q1),report,agent(a1),user('补充两条边界测试'),done('已补齐边界测试。'));

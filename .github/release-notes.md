@@ -1,10 +1,10 @@
-## What's new in v0.34.1
+## What's new in v0.34.3
 
-- **Edit and resend more than once.** The timeline follows the exact previous edit and checks the full retained record count. This fixes the “incomplete edit history” error that could block both refresh and summary backfill.
-- **Track several requests in one turn.** A clearly separate task can have its own card under the same turn number. Open a card to see additions, corrections and withdrawals. Searching for `#4` finds all cards that include turn 4.
-- **Keep results reported along the way.** When the final reply omits an earlier completion, the timeline can show that result on the card. Superseded reports stay in its history. The two-line label keeps the text aligned in narrow sidebars.
+- **Keep the same turn while Codex waits for you.** A clarification can appear before a task is finished. The card now stays in progress while you answer or revise the request.
+- **See each change in context.** Expand a card to see confirmations, corrections and withdrawals under the turn they belong to. Results reported during a turn appear together, with repeated status updates left out.
+- **Jump between turns in local Mac chats.** Navigation now follows the order of individual messages, even when several share a turn number. It skips the pinned copy of the latest message when scrolling forward. If the original request is missing from the displayed history, the timeline can jump to a verified follow-up for that same issue and tell you where you landed.
 
-For a remote Linux chat, check for updates in the **remote** timeline settings. If the affected chat won't load, use another chat on the same server. Updating only the desktop installation leaves the server on its previous version.
+The turn status and history changes also apply to Linux. For a remote chat, check for updates in the timeline on that server. This release leaves the remote navigation helper unchanged.
 
 Use `thread-atlas.zip` for installation. The smaller `thread-atlas-linux-update.zip` is for the Linux in-panel updater only.
 
@@ -29,13 +29,13 @@ For manual installation on macOS, download **thread-atlas.zip** under Assets. Ch
 
 New installations use your ChatGPT allowance to summarize selected conversation excerpts. For local summaries only, use `sh Install.command --local-only`.
 
-## v0.34.1 更新内容
+## v0.34.3 更新内容
 
-- **连续编辑后可继续刷新和补齐摘要。** 时间线会沿着实际编辑顺序读取保留的历史，核对各段的累计记录数。修复再次编辑后可能一直提示「编辑记录尚不完整」的问题。
-- **一轮可以有多个问题。** 执行中追加独立任务时，可以生成同轮的另一张卡片。补充、修改和撤回保留在对应问题下。搜索 `#4` 可查看第 4 轮涉及的所有问题。
-- **保留中途汇报的成果。** 最后答复未重复提到的完成事项可以显示为阶段成果。后续已修改或撤回的内容保留在记录里。「阶段成果」分两行显示，正文与其他内容对齐。
+- **等待确认时保持「进行中」。** Codex 执行中途向你提问时，卡片不会提前显示「已处理」。同一次执行里的确认、补充和修改共用原轮号。
+- **逐轮回看改了什么。** 展开卡片就能在对应轮次下看到确认、修改和撤回。同一问题在一轮内完成的多项成果合并展示，减少重复汇报。
+- **修复 Mac 本地会话跳转。** 同一轮有多条消息时，定位按消息先后顺序翻页，向下查找时跳过固定在列表末尾的最新消息。优先定位原请求。如果界面没有显示原请求，时间线会尝试核验同一问题的后续消息，并提示实际落点。
 
-Linux 远程会话请从**远程时间线**的设置中检查更新。若当前会话打不开，可在同一服务器的其他会话中更新。只更新桌面端不会更换服务器上的插件。
+Linux 同样获得轮次状态和逐轮记录的改进。远程会话请在对应服务器的时间线设置中检查更新。本次未更改远程定位助手。
 
 手动安装使用 `thread-atlas.zip`。较小的 `thread-atlas-linux-update.zip` 仅供 Linux 面板内更新使用。
 

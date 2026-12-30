@@ -27,6 +27,18 @@ const entries=organize(log.turns);
 assert.equal(entries.length,2);
 for(const n of entries) n.links=references(id,log.turns,n.start,n.end,n.rounds,n.slots);
 const timeline={entries,total:1,missing:0,revision:'local-only',review:'ready'};
+const grouped={
+  start:153,end:154,time:'2026-12-30T12:00:00Z',state:'已验证',kind:'修复',
+  question:'后台摘要启动失败时切换可用版本',
+  action:'当前版本无法启动时，自动尝试其他可用版本。',
+  outcome:'测试环境已恢复后台摘要，新版已发布。',
+  history:{153:'修复启动失败后的回退逻辑，重新安装后验证了后台摘要。历史记录和设置均保留。',
+    154:'已发布到 GitHub。完整安装包和精简更新包均通过校验。'},
+  trace:[{round:153,prompt:0,role:'原请求',text:'请根据这份复查报告检查回退逻辑，并核实所有边界条件。'},
+    {round:153,prompt:1,role:'确认',text:'验证通过后重装测试环境，保留原有设置。'}],
+  links:[{round:153,time:'2026-12-30T11:30:00Z',key:'turn-153'},
+    {round:154,time:'2026-12-30T12:00:00Z',key:'turn-154'}]
+};
 const html=inlinePanelIcon(await readFile(join(root,'panel.html'),'utf8'));
 const browser=await chromium.launch({headless:true,channel:process.env.CHROME_CHANNEL || (process.platform==='darwin'?'chrome':undefined)});
 try {
@@ -41,6 +53,7 @@ try {
       widget.style='position:fixed;inset:0;width:100%;height:100%;border:0';
       window.calls=[];
       let tasks=[];
+      window.replaceTimeline=next=>{timeline=next; tasks=[];};
       const send=packet=>widget.contentWindow.postMessage({jsonrpc:'2.0',...packet},'*');
       addEventListener('message',e=>{
         if(e.source!==widget.contentWindow) return;
@@ -50,7 +63,8 @@ try {
         if(method==='tools/call') {
           window.calls.push(params);
           if (params.arguments.task) tasks=[{...params.arguments.task,state:'running'}];
-          const value=params.name==='timeline_refresh'?{...timeline,tasks}:{status:'revealed'};
+          const value=params.name==='timeline_refresh'?{...timeline,tasks}:
+            {status:'revealed',...(params.arguments.round===1 && {matchedRole:'修改'})};
           send({id,result:{_meta:{timeline:value}}});
         }
       });
@@ -114,9 +128,51 @@ try {
     const route=await page.evaluate(()=>window.calls.find(c=>c.name==='timeline_locate').arguments);
     assert.equal(route.key,entries[1].links[0].key);
     assert.equal(route.round,1);
+    const hint=panel.locator('#actionStatus.searchHint');
+    await hint.waitFor();
+    assert.equal(await hint.innerText(),'已定位到第 1 轮的修改。');
+    assert.equal(await hint.evaluate(node=>node.scrollWidth<=node.clientWidth),true);
     await cards.nth(1).locator('button.refine').click();
     await page.waitForFunction(()=>window.calls.some(c=>c.arguments.task));
     assert.equal(await page.evaluate(()=>window.calls.find(c=>c.arguments.task).arguments.task.start),entries[1].cardId);
+    async function display(note,revision) {
+      await page.evaluate(next=>window.replaceTimeline(next),{...timeline,revision,total:154,entries:[note]});
+      await panel.locator('#refresh').click();
+      await panel.locator('[data-start="153"]').waitFor();
+      if (await summaries.first().getAttribute('aria-expanded')==='false') await summaries.first().click();
+    }
+    await display(grouped,'merged-turns');
+    const detail=panel.locator('.source');
+    const groups=detail.locator('.roundGroup');
+    await groups.nth(1).waitFor();
+    assert.equal(await detail.locator('.historyLabel').count(),1);
+    assert.equal(await detail.locator('.historyLabel').innerText(),'逐轮记录');
+    assert.deepEqual(await groups.locator('.roundNumber').allTextContents(),['第 153 轮','第 154 轮']);
+    assert.match(await groups.first().innerText(),/确认/);
+    assert.doesNotMatch(await groups.nth(1).innerText(),/确认|阶段成果/);
+    assert.doesNotMatch(await detail.innerText(),/原请求|复查报告|轮内记录/);
+    assert.equal(await panel.locator('html').evaluate(n=>n.scrollWidth<=n.clientWidth),true);
+    if (process.env.PANEL_SHOTS) {
+      const {y,height}=await cards.first().boundingBox();
+      await page.screenshot({path:join(process.env.PANEL_SHOTS,'rounds-'+theme+'.png'),animations:'disabled',
+        clip:{x:0,y,width,height}});
+    }
+    await search.fill('#153 复查报告');
+    await detail.locator('[data-role="原请求"] mark').waitFor();
+    await search.fill('原请求');
+    await detail.locator('[data-role="原请求"] .eventRole mark').waitFor();
+    await search.fill('#154 复查报告');
+    assert.equal(await cards.count(),0);
+    await search.fill('#154');
+    await detail.locator('.roundLink.target[data-round="154"]').waitFor();
+    await detail.locator('.roundLink.target').click();
+    await page.waitForFunction(()=>window.calls.some(c=>c.name==='timeline_locate' && c.arguments.key==='turn-154'));
+    assert.doesNotMatch(await detail.innerText(),/复查报告/);
+    await search.fill('');
+    await display({...grouped,history:undefined},'trace-only');
+    await detail.locator('[data-role="原请求"]').waitFor();
+    assert.equal(await detail.locator('.roundLink').count(),2);
+    assert.match(await groups.first().innerText(),/复查报告/);
     assert.deepEqual(errors,[]);
     await page.close();
     console.log(width,theme,'one execution, two goals, independent expansion, search, navigation and refinement OK');

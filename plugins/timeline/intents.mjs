@@ -2,7 +2,7 @@
 // These projections are rebuilt locally from its *visible* message boundaries.
 // No raw trace is persisted in a note or sent to the background model.
 import { fingerprint, fullTurn, readable, turnSignature } from './turn-data.mjs';
-import { unsafe, skipRecording, tableRow } from './semantics.mjs';
+import { unsafe, skipRecording, tableRow, joinFacts } from './semantics.mjs';
 
 const compact=s=>s.normalize('NFKC').toLowerCase().replace(/[\s\p{P}]/gu,'');
 const preview=(s,n=92)=>s.length<=n ? Buffer.from(s).toString() : Array.from(s.slice(0,n*2)).slice(0,n-1).join('').trimEnd()+'…';
@@ -170,10 +170,31 @@ function distribute(groups,answer) {
 }
 
 const contradicted=/撤回|撤掉|回滚|取消(?!按钮|入口|图标|文案|操作栏)|作废|推翻|不再使用|未采用|已放弃|撤销|已弃用|已恢复原|之前.{0,10}(?:说错|有误|不对)|\b(?:reverted|undone|cancelled|discarded)\b/i;
-// Test counts and routine status updates belong in the final summary when
-// relevant. A distinct delivery made before a follow-up is worth keeping.
+// Separate finished work from a subsequent job starting. Do this only on
+// the projection: the original reports are also used to sign saved notes.
+const inProgress=/(?:已(?:经)?|刚刚?|正在)(?:开始|排队|进入队列)|(?:任务|流程|流水线|构建|作业)(?:也)?已(?:经)?启动|(?:进行|排队|运行)中(?=[。，,!！]|$)|\b(?:queued|in progress|started running)\b/i;
+const checkOnly=/(?:检查|测试|验证|用例|构建)(?:全部|均|都|已|已经)?通过[。.!！]?$|\b(?:tests?|checks?) passed[.!]?$/i;
+function completedReport(text) {
+  if (!inProgress.test(text)) return text;
+  const done=text.split(/[，,]/).filter(s=>!inProgress.test(s));
+  return done.some(s=>achieved.test(s) && !checkOnly.test(s.trim())) ? done.join('，').trim() : '';
+}
+
+// A branch/tag receipt is not an extra deliverable once the same push is
+// confirmed. Keep the reference when explicitly requested, or when the
+// final response does not account for it.
+const pushed=/(?:已(?:经)?(?:成功)?|成功)(?:提交[、，,和并及\s]*)?推送|推送(?:成功|完成)|\bpushed\b/i;
+function coveredPush(text,final,request) {
+  if (!pushed.test(text) || !pushed.test(final) || /提交号|哈希|commit\s*(?:id|sha)|标签名/i.test(request)) return false;
+  if (!/分支|标签|\b(?:branch|tag)\b|提交\s*[a-f0-9]{7,40}\b/i.test(text) ||
+      /[，,；;]|并(?!推送)|同时|另外/.test(text)) return false;
+  const versions=s=>Array.from(s.matchAll(/\bv?(\d+\.\d+\.\d+)\b/gi),m=>m[1]);
+  const targets=versions(final);
+  return !targets.length || versions(text).every(v=>targets.includes(v));
+}
+
 function distinctDelivery(text,final,request,beforeFollowUp) {
-  if (compact(final).includes(compact(text))) return false;
+  if (compact(final).includes(compact(text)) || coveredPush(text,final,request)) return false;
   if (beforeFollowUp) return true;
   const delivered=/修复|修好|做好|做完|写好|实现|生成|导出|备份|发布|上线|提交|推送|创建|交付|部署|更新|迁移|删除|移除|安装|写入|新增|添加|同步|合并|恢复|改为|改成|回滚|撤销|解决|fixed|implemented|created|exported|deployed|published/i;
   const words=terms(text), answer=terms(final);
@@ -194,7 +215,9 @@ function traceFor(g,final,split) {
       const label=caption(text);
       if (label && !protectedText(label)) events.push({role:!pos && g.slot?'新增请求':role,text:preview(label),prompt:i});
     }
-    for (const fact of reports) {
+    for (const report of reports) {
+      const fact=completedReport(report);
+      if (!fact) continue;
       const normalized=compact(fact);
       if (seen.has(normalized) || !distinctDelivery(fact,final,text,split || pos<g.items.length-1)) continue;
       seen.add(normalized);
@@ -287,14 +310,36 @@ export function addTrace(entry,parts) {
     const last=round===entry.end;
     const superseded=!last && (contradicted.test([entry.action,entry.outcome,entry.evolution].join(' ')) ||
       /改用|改为|替换|换成/.test(entry.action||''));
+    const history=entry.history?.[round];
+    // Live results describe the round as a whole. Keep one row at the
+    // last completion, even if an acknowledgement came between reports.
+    // The underlying prompt events retain their exact original order.
+    const results=[];
+    let position,promptOfLast;
     for (const event of part.events) {
       let {role,text,prompt}=event;
       if (role==='阶段成果') {
-        if (superseded) role='此前汇报';
-        else if (differs(text,entry)) retained.push(text);
+        if (history && (compact(history).includes(compact(text)) ||
+            coveredPush(text,history+' '+part.final,part.turn.question))) continue;
+        if (!superseded) {
+          results.push(text);
+          if (differs(text,entry)) retained.push(text);
+          position=trace.length;
+          promptOfLast=prompt;
+          continue;
+        }
+        role='此前汇报';
+      }
+      // Superseded reports must stay before the correction they belong to.
+      const previous=trace.at(-1);
+      if (role==='此前汇报' && previous?.round===round &&
+          previous.role===role && previous.prompt===prompt) {
+        previous.text=joinFacts(previous.text,text);
+        continue;
       }
       trace.push({round,role,text,prompt});
     }
+    if (results.length) trace.splice(position,0,{round,role:'阶段成果',text:results.reduce(joinFacts,''),prompt:promptOfLast});
     if (entry.slots?.[round]!==undefined && !part.final) entry.localEvidenceOnly=true;
     if (!last || part.turn.pending || part.turn.aborted) continue;
     if (entry.state==='已答复' && !entry.automatic && !entry.curated &&
@@ -308,5 +353,5 @@ export function addTrace(entry,parts) {
     }
   }
   if (trace.length) entry.trace=trace;
-  if (retained.length) entry.milestone=preview([...new Set(retained)].slice(0,2).join(' '),170);
+  if (retained.length) entry.milestone=preview([...new Set(retained)].slice(0,2).reduce(joinFacts,''),170);
 }

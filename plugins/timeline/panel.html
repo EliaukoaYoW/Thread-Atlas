@@ -199,7 +199,6 @@
   .summary[aria-expanded=true] .milestone{display:none}
   .line.milestone,.executionLog .event[data-role="阶段成果"]{align-items:center}
   .stackedLabel{display:inline-flex;flex-direction:column;align-items:center;white-space:nowrap;line-height:1.3;vertical-align:middle}
-  .event[data-role="阶段成果"] .eventRole{display:flex;align-items:center;gap:5px}
   .executionLog{clear:both;margin:4px 3px 6px;display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 9px;line-height:1.6}
   .executionLog .event{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline}
   .event .eventRole{color:var(--sub);font-size:var(--small);white-space:nowrap}
@@ -212,6 +211,15 @@
   .history .roundLink:is(:hover,:focus-visible,.target){background:light-dark(var(--paper),color-mix(in srgb,var(--ink) 8%,transparent))}
   .history .roundLink .clock{display:none}
   .history .change{color:var(--sub);font-weight:400;overflow-wrap:anywhere}
+  .history .roundGroup{min-width:0}
+  .history .roundGroup+.roundGroup{border-top:1px solid var(--line);margin-top:5px}
+  .roundGroup .roundLink{width:100%;grid-template-columns:max-content 1fr auto;gap:4px 7px}
+  .roundGroup .roundLink .clock{display:block;color:var(--sub);font-weight:400;font-variant-numeric:tabular-nums}
+  .roundGroup .roundLink .out{grid-area:1/3}
+  .roundGroup .roundLink .change{grid-area:2/1/3/-1}
+  .roundGroup .executionLog{margin:0 3px 7px}
+  .roundGroup:has(.change) .event[data-role="原请求"]:not(:has(mark)){display:none}
+  .roundGroup:has(.change) .executionLog:not(:has(.event:not([data-role="原请求"]),mark)){display:none}
   .history .jumpResult:not(:empty){margin:1px 0 8px}
   .historyMatch[hidden],.summary[aria-expanded=true] .historyMatch{display:none}
   .roundLink.target{border-color:var(--focus)}
@@ -1448,17 +1456,20 @@ async function followRound(link,current,paired=false) {
       continue;
     }
     if (!['page-limit','history-loading'].includes(status) || !Number.isSafeInteger(near) || near<=0) break;
-    const distance=Math.abs(link.round-near);
+    // Reaching another user bubble in the same execution is still progress.
+    const delta=response.promptDelta ?? near-link.round;
+    const distance=Math.abs(delta);
     if (!distance) break;
     const loading=status==='history-loading';
-    const side=status+(near<link.round ? '-before' : '-after');
+    const side=status+(delta<0 ? '-before' : '-after');
     if (distance<(best.get(side) ?? Infinity)) {
       best.set(side,distance);
       stalled=0;
     } else stalled++;
     if (stalled>=(loading ? 9 : 5) || Date.now()>=until) break;
     const location='（已到第 '+near+' 轮附近）';
-    if (loading) setJumpStatus('等待更早消息'+location,'等待加载（第 '+near+' 轮附近）');
+    if (near===link.round) setJumpStatus(loading ? '等待第 '+near+' 轮的消息加载' : '正在核对第 '+near+' 轮的提问');
+    else if (loading) setJumpStatus('等待更早消息'+location,'等待加载（第 '+near+' 轮附近）');
     else setJumpStatus('正在前往第 '+link.round+' 轮'+location,'第 '+near+' 轮附近 → 第 '+link.round+' 轮');
     const delay=loading ? Math.min(1000,180*2**stalled) : 45;
     await new Promise(resolve=>setTimeout(resolve,delay));
@@ -1527,8 +1538,9 @@ async function jumpToRound(link,trigger,getBox,retrying,event) {
     trigger.classList.add('sent');
     confirmed=trigger;
     const copied=status==='copied';
-    announce.classList.toggle('searchHint',copied);
+    announce.classList.toggle('searchHint',copied || !!response.matchedRole);
     if (copied) announce.replaceChildren('已复制第 '+link.round+' 轮定位词。',el('span','',findHint));
+    else if (response.matchedRole) announce.textContent='已定位到第 '+link.round+' 轮的'+response.matchedRole+'。';
     else announce.textContent=(paired?'已定位到第 ':'已请求主对话显示第 ')+link.round+' 轮。';
     confirmTimer=setTimeout(clearConfirmation,copied?4200:1700);
     return;
@@ -1689,8 +1701,8 @@ function fields({kind,state,cause,action,rationale,attempt,evolution,milestone,o
 }
 // Keep the semantic label intact for search, speech and copy. Only the
 // visual label wraps, so the body keeps the same inset as its neighbours.
-function fieldLabel(cls,label,round) {
-  const tag=el('span',cls,round?'第 '+round+' 轮 ':'');
+function fieldLabel(cls,label) {
+  const tag=el('span',cls);
   if (label==='阶段成果') {
     const stacked=el('span','stackedLabel');
     stacked.append(el('span','',label.slice(0,2)),el('span','',label.slice(2)));
@@ -1786,11 +1798,27 @@ function summaryActions(box,note,locateButton) {
   actions.append(copy);
   box.append(actions);
 }
+function executionLog(events,name) {
+  const log=el('div','executionLog');
+  log.setAttribute('role','list');
+  log.setAttribute('aria-label',name);
+  for (const {role,text} of events) {
+    const item=el('div','event');
+    item.setAttribute('role','listitem');
+    item.dataset.role=role;
+    const label=fieldLabel('eventRole',role);
+    if (role!=='阶段成果') label.classList.add('match');
+    item.append(label,el('span','message match',text));
+    log.append(item);
+  }
+  return log;
+}
 function expand(node,note,reveal) {
   const box = el('div','source');
   const single=note.start===note.end;
   box.id = 'q'+cardKey(note);
-  const list = el('div',note.history?'roundList history':'roundList');
+  const detailed=note.history || note.trace?.length;
+  const list = el('div',detailed?'roundList history':'roundList');
   const locateButton = el('button','locate','在时间线中查看');
   locateButton.onclick = ()=>locate(cardKey(note));
   const result = el('div','jumpResult');
@@ -1800,23 +1828,19 @@ function expand(node,note,reveal) {
     related.onclick=()=>locate(note.relatedId ?? note.relatedStart);
     box.append(related);
   }
-  if (note.trace?.length) {
-    const log=el('div','executionLog');
-    const name=single?'本轮记录':'轮内记录';
-    log.setAttribute('role','list');
-    log.setAttribute('aria-label',name);
-    for (const {round,role,text} of note.trace) {
-      const item=el('div','event');
-      item.setAttribute('role','listitem');
-      item.dataset.role=role;
-      item.append(fieldLabel('eventRole',role,single?null:round),el('span','message match',text));
-      log.append(item);
-    }
-    box.append(el('span','historyLabel',name),log);
+  // In a multi-turn card each round owns its summary, amendments and
+  // receipts. The original prompt stays searchable without being repeated.
+  const byRound=new Map();
+  if (single && note.trace?.length) {
+    box.append(el('span','historyLabel','本轮记录'),executionLog(note.trace,'本轮记录'));
   }
   if (!single) {
+    for (const event of note.trace || []) {
+      if (!byRound.has(event.round)) byRound.set(event.round,[]);
+      byRound.get(event.round).push(event);
+    }
     box.append(locateButton);
-    if (note.history) box.append(el('span','historyLabel',note.evolution ? '方案演进与逐轮记录' : '逐轮记录'));
+    if (detailed) box.append(el('span','historyLabel',note.evolution ? '方案演进与逐轮记录' : '逐轮记录'));
     box.append(list);
   }
   box.append(result);
@@ -1831,12 +1855,18 @@ function expand(node,note,reveal) {
       roundIcon());
     if (note.history) {
       const change=note.history[link.round];
-      item.querySelector('.out').before(el('span','change match',change || stamp(link.time)));
+      if (change || !byRound.size) item.querySelector('.out').before(el('span','change match',change || stamp(link.time)));
       if (change) item.setAttribute('aria-label',roundAction(label)+'，'+change);
     }
     item.disabled = Boolean(link.pending);
     item.onclick = e=>jumpToRound(link,item,()=>box,null,e);
-    list.append(item);
+    if (byRound.size) {
+      const group=el('div','roundGroup');
+      const events=byRound.get(link.round);
+      group.append(item);
+      if (events) group.append(executionLog(events,label+'的补充记录'));
+      list.append(group);
+    } else list.append(item);
   }
   if (note.state==='进行中') {
     if (single) box.prepend(locateButton);
@@ -1918,7 +1948,7 @@ function entry(note) {
   node.append(meta,card);
   function setOpen(open,reveal=false) {
     btn.setAttribute('aria-expanded',String(open));
-    btn.title = (open?'收起':'展开')+(single?(note.trace?'本轮记录':'摘要操作'):note.evolution && note.history?'方案演进':note.history?'逐轮记录':'轮次索引');
+    btn.title = (open?'收起':'展开')+(single?(note.trace?'本轮记录':'摘要操作'):note.evolution && note.history?'方案演进':note.history || note.trace?'逐轮记录':'轮次索引');
     if (!single) rounds.setAttribute('aria-expanded',String(open));
     const box=node.querySelector('.source');
     if (open) {

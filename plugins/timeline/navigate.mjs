@@ -1,5 +1,5 @@
 import { locator } from './mac-locator.mjs';
-import { fingerprint, fullTurn, turnSignature, members, readable } from './turn-data.mjs';
+import { fingerprint, fullTurn, turnSignature, members, readable, prefixId, questionStamp } from './turn-data.mjs';
 import { unsafe, skipRecording } from './semantics.mjs';
 
 import { promptText, segments, evidenceKey } from './intents.mjs';
@@ -20,14 +20,6 @@ function phrases(text) {
     .filter(s=>s.length>=5 && !/https?:|[/\\]|@|\d{8,}|^（仅附件）/.test(s))
     .map(s=>Array.from(s).slice(0,24).join('')).slice(0,12)
     .sort((a,b)=>b.length-a.length);
-}
-// Identical on both sides of the pipe. Match the whole user bubble, even
-// when the accessibility tree splits a sentence across text nodes.
-function questionStamp(text) {
-  const s=text.replace(/\s/g,'');
-  let h=0;
-  for (let i=0;i<s.length;i++) h=Math.imul(31,h)+s.charCodeAt(i)|0;
-  return [s.length,h>>>0];
 }
 
 // The transcript can contain entities and Markdown while the user bubble
@@ -136,34 +128,34 @@ export function chooseAnchor(turns,round,forSearch=false,slot=0) {
   return fallback ? {phrase:fallback,distinct:false} : null;
 }
 
-// Shared with the other end of the Node/JXA pipe. Direction only, never
-// sufficient evidence to report a hit or select the final message.
-function prefixId(text) {
-  const s=text.replace(/[\s\\*_#\x60~，。！？,.!?]/g,'').slice(0,12);
-  if (s.length<5) return 0;
-  let h=0;
-  for (let i=0;i<s.length;i++) h=Math.imul(31,h)+s.charCodeAt(i)|0;
-  return h>>>0;
-}
-
 // Use the bounded in-memory previews. Suppress duplicate markers even if
 // only one occurrence would fit in the window around the destination.
 function directionGuide(turns,round,slot) {
   const seen=new Map(),replies=new Map(),extra=new Set();
+  // Only the host rail and the UI count executions. The virtual list can
+  // mount even the last correction without the question it belongs to.
+  // Keep the reverse mapping here, out of the bounded JXA pipe.
+  const ends=[];
   let prompts=0,prompt=0;
   for (let i=0;i<turns.length;i++) {
     const t=turns[i];
-    if (i===round-1) prompt=prompts+1+slot;
-    prompts+=t.promptCount || 1;
+    const first=prompts+1;
+    if (i===round-1) prompt=first+slot;
+    prompts+=t.promptCount || t.trace?.length || 1;
+    ends.push(prompts);
     if (t.index?.sensitive || skipRecording(t.question) || unsafe.test(t.question) || unsafe.test(t.answer)) continue;
     for (let j=0;j<(t.trace?.length || 1);j++) {
       const forms=questionVariants(promptText(t,j));
       if (forms.some(blocked)) continue;
       const ids=new Set(forms.map(prefixId));
       const primary=ids.values().next().value;
+      // Codex renders a choice as the prompt followed by the user's reply.
+      // Keep both representations for direction, never use a prefix as a hit.
+      const choice=t.trace?.[j].row;
+      if (choice) ids.add(choice.prefix);
       for (const id of ids) {
-        if (j || id!==primary) extra.add(id);
-        if (id) seen.set(id,seen.has(id) ? 0 : i+1);
+        if (id!==(choice?.prefix || primary)) extra.add(id);
+        if (id) seen.set(id,seen.has(id) ? 0 : first+j);
       }
     }
     // A virtual page may contain only the answer. A long, unique line can
@@ -172,13 +164,13 @@ function directionGuide(turns,round,slot) {
       const head=line.replace(/\s/g,'').slice(0,40);
       if (head.length<24) continue;
       const hash=questionStamp(head)[1];
-      replies.set(hash,replies.has(hash) ? 0 : i+1);
+      replies.set(hash,replies.has(hash) ? 0 : prompts);
       break;
     }
   }
-  const start=Math.max(1,Math.min(round-1500,turns.length-2999));
+  const start=Math.max(1,Math.min(prompt-1500,prompts-2999));
   const markers={};
-  // Keep one marker per turn before spending any spare capacity on raw
+  // Keep one marker per message before spending any spare capacity on raw
   // Markdown variants. The helper rejects oversized requests.
   let remaining=3000;
   for (const secondary of [false,true]) {
@@ -191,9 +183,26 @@ function directionGuide(turns,round,slot) {
     }
   }
   const replyMarkers={};
-  const replyStart=Math.max(1,Math.min(round-500,turns.length-999));
+  const replyStart=Math.max(1,Math.min(prompt-500,prompts-999));
   for (const [hash,n] of replies) if (n>=replyStart && n<replyStart+1000) replyMarkers[hash]=n;
-  return {round,markers,replyMarkers,rounds:turns.length,prompt,prompts};
+  const guide={round,markers,replyMarkers,rounds:turns.length,prompt,prompts};
+  const followups=new Map();
+  const t=turns[round-1];
+  if (t.trace?.length>1) {
+    const parts=segments(t) || [];
+    // A pasted request can start two different issues in one message.
+    // Do not guess ownership if the primary message is shared.
+    const targets=parts.filter(p=>p.prompt===slot);
+    if (targets.length===1) for (const e of targets[0].events) {
+      if (e.prompt<=slot || !['修改','补充','确认','撤回'].includes(e.role)) continue;
+      const item=t.trace[e.prompt];
+      if (item.choice && !item.row) continue;
+      if (parts.some(p=>p!==targets[0] && p.events.some(other=>other.prompt===e.prompt))) continue;
+      followups.set(prompt+e.prompt-slot,e);
+    }
+    if (followups.size) guide.followups=[...followups.keys()].slice(-32);
+  }
+  return {guide,ends,followups};
 }
 
 // The process reading the transcript can be on a different machine from
@@ -214,13 +223,32 @@ export async function locateRound(id,turns,{round,key,begin},reveal=searchOnly ?
   if (!anchor) return {status:'no-phrase'};
   if (!anchor.question && !anchor.distinct) return {status:'ambiguous',phrase:anchor.phrase};
   if (reveal===null) return {status:'search',phrase:anchor.phrase};
-  const guide=directionGuide(turns,round,slot);
+  const {guide,ends,followups}=directionGuide(turns,round,slot);
   if (begin===true) guide.begin=1;
   if (anchor.question) guide.question=anchor.question;
   const status=await reveal(anchor.phrase,guide);
   if (status==='revealed') return {status};
+  if (status?.status==='followup') {
+    // A verified page straddles a missing original. Reacquire only a
+    // same-issue bubble on this page, with the usual full-text validation.
+    const event=followups.get(status.near);
+    if (event && guide.followups.includes(status.near)) {
+      const next=chooseAnchor(turns,round,false,event.prompt);
+      const row=turns[round-1].trace[event.prompt].row;
+      if (next?.question) {
+        const hit=await reveal(next.phrase,{...guide,prompt:status.near,
+          question:row?.stamp || next.question,mountedOnly:true});
+        if (hit==='revealed') return {status:hit,matchedRole:event.role};
+        if (typeof hit==='string') return {status:hit,phrase:anchor.phrase};
+      }
+    }
+    return {status:'not-loaded',phrase:anchor.phrase};
+  }
   const result={status:status?.status ?? status,phrase:anchor.phrase};
   if (status?.near && (Object.values(guide.markers).includes(status.near) ||
-      Object.values(guide.replyMarkers).includes(status.near))) result.near=status.near;
+      Object.values(guide.replyMarkers).includes(status.near))) {
+    result.near=ends.findIndex(end=>end>=status.near)+1;
+    result.promptDelta=status.near-guide.prompt;
+  }
   return result;
 }

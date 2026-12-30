@@ -17,6 +17,25 @@ export function readable(s) {
     return cp>=32 && cp<=0x10ffff && !(cp>=0xd800 && cp<=0xdfff) ? String.fromCodePoint(cp) : ' ';
   });
 }
+// Identical on both sides of the pipe. Match the whole user bubble, even
+// when the accessibility tree splits a sentence across text nodes.
+export function questionStamp(text) {
+  const s=text.replace(/\s/g,'');
+  let h=0;
+  for (let i=0;i<s.length;i++) h=Math.imul(31,h)+s.charCodeAt(i)|0;
+  return [s.length,h>>>0];
+}
+
+// Shared with the other end of the Node/JXA pipe. Direction only, never
+// sufficient evidence to report a hit or select the final message.
+export function prefixId(text) {
+  const s=text.replace(/[\s\\*_#\x60~，。！？,.!?]/g,'').slice(0,12);
+  if (s.length<5) return 0;
+  let h=0;
+  for (let i=0;i<s.length;i++) h=Math.imul(31,h)+s.charCodeAt(i)|0;
+  return h>>>0;
+}
+
 export const historyQuestion = t => imageOnly(t) ? '（仅图片，未附原图）' : readable(t.question);
 
 export function fingerprint(value) {

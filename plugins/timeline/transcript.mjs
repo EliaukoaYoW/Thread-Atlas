@@ -1,5 +1,5 @@
 import { closeSync, constants, createReadStream, fstatSync, openSync, readSync } from 'node:fs';
-import { attachment, fullTurn, requestSignature, turnSignature } from './turn-data.mjs';
+import { attachment, fullTurn, requestSignature, turnSignature, prefixId, questionStamp } from './turn-data.mjs';
 import { skipRecording, unsafe } from './semantics.mjs';
 import { appendReport, indexSegments, traceStamp } from './intents.mjs';
 import { lstat } from 'node:fs/promises';
@@ -42,13 +42,25 @@ function requestText(text) {
       const replies = JSON.parse(choice[1]);
       if (Array.isArray(replies)) {
         const answers = replies.map(r => r?.answer).filter(a => typeof a === 'string' && a.trim());
-        if (answers.length) return answers.join('\n');
+        if (answers.length) {
+          // The AX bubble contains the dialog prompt as well. Never retain
+          // those prompts or IDs in summaries, the index or worker inputs.
+          const message={question:answers.join('\n'),choice:true};
+          if (replies.every(r=>typeof r?.question==='string' && r.question.trim() &&
+              typeof r.answer==='string' && r.answer.trim())) {
+            const row=replies.map(r=>r.question+r.answer).join('');
+            if (row.length<=8192 && !unsafe.test(row) && !skipRecording(row))
+              message.row={prefix:prefixId(row),stamp:questionStamp(row)};
+          }
+          return message;
+        }
       }
     } catch { /* Preserve ordinary text that only resembles an envelope. */ }
   }
-  return raw.replace(/^# Files mentioned by the user:[\s\S]*?## My request:\s*/i, '')
+  const question=raw.replace(/^# Files mentioned by the user:[\s\S]*?## My request:\s*/i, '')
     .replace(/^# Context from my IDE setup:[\s\S]*?## My request for Codex:\s*/i, '')
     .replace(/^# Response annotations:[\s\S]*?<\/response-annotations>\s*## My request:\s*/i,'').trim();
+  return {question:question || attachment,choice:false};
 }
 
 // Materialise only the JSONL records contributing to this turn. A complete
@@ -70,6 +82,8 @@ function materialize(source,spans,turnId,signature,stamp) {
       }
       log.ingest(JSON.parse(buffer.toString('utf8')));
     }
+    // An indexed span is sealed even if the next task was its only boundary.
+    if (log.current) log.compact();
     const item = log.turns[0];
     if (!item || turnSignature(item)!==signature || traceStamp(item)!==stamp) throw new Error(stale);
     return item;
@@ -117,6 +131,8 @@ export class Transcript {
 
   compact(end) {
     const t = this.current;
+    // A new execution can be the only end marker in an incomplete log.
+    if (t?.answer) t.pending=false;
     if (!this.source || !t) return;
     const signature = turnSignature(t);
     const request = requestSignature(t);
@@ -180,7 +196,7 @@ export class Transcript {
         this.current = pendingTurn(last.time,question,p.turn_id);
         this.current.promptCount=last.promptCount;
         this.current.trace.length=0;
-        for (const {offset,length,choice} of last.trace) this.current.trace.push({offset,length,choice});
+        for (const {offset,length,choice,row} of last.trace) this.current.trace.push({offset,length,choice,...(row && {row})});
         if (last.firstPromptLength) Object.defineProperty(this.current,'firstPromptLength',{value:last.firstPromptLength});
         if (last.hasImage) Object.defineProperty(this.current,'hasImage',{value:true});
         this.turns[this.turns.length-1] = this.current;
@@ -196,8 +212,7 @@ export class Transcript {
     if (item?.type === 'UserMessage' || p.type === 'user_message') {
       if (p.turn_id && this.activeId && p.turn_id!==this.activeId) return;
       const raw=item ? messageText(item) : p.message || '';
-      const question = requestText(raw) || attachment;
-      const choice=raw.trimStart().startsWith('<send_user_message_question_reply>') && question!==raw.trim();
+      const {question,choice,row}=requestText(raw);
       const hasImage = item ? item.content?.some(c=>/^(?:local_?|input_?)?image$/i.test(c.type)) :
         [p.images,p.local_images,p.localImages].some(list=>Array.isArray(list) && list.length>0);
       if (!this.current) {
@@ -206,6 +221,7 @@ export class Transcript {
         this.reply = null;
         this.initialTurnId = p.turn_id || this.activeId;
         this.current = pendingTurn(timestamp,question,this.initialTurnId,choice);
+        if (row) this.current.trace[0].row=row;
         this.turns.push(this.current);
       } else if (this.current.question.slice(this.current.trace.at(-1).offset)!==question) {
         // Only collapse duplicate host events, not a shorter follow-up which
@@ -213,7 +229,7 @@ export class Transcript {
         this.preserveReply();
         this.prompts.push(span);
         this.reply = null;
-        this.current.trace.push({offset:this.current.question.length+1,length:question.length,choice});
+        this.current.trace.push({offset:this.current.question.length+1,length:question.length,choice,...(row && {row})});
         // The host renders steering separately. Keep the original bubble length
         // for old links, even when a later prompt opens a different issue.
         if (!this.current.firstPromptLength)
@@ -242,17 +258,15 @@ export class Transcript {
     if ((item?.type==='AgentMessage' && item.phase==='commentary') ||
         (p.type==='agent_message' && p.phase==='commentary')) {
       if (appendReport(this.current,item ? messageText(item) : p.message) && span) this.prompts.push(span);
-    } else if (item?.type === 'AgentMessage' && item.phase === 'final_answer') {
-      const answer=messageText(item);
+    } else if ((item?.type==='AgentMessage' && item.phase==='final_answer') ||
+        (p.type==='agent_message' && (!p.phase || p.phase==='final_answer'))) {
+      const answer=item ? messageText(item) : p.message || '';
       this.preserveReply(answer);
       this.reply = span;
       this.current.answer = answer;
-      this.current.pending = false;
-    } else if (p.type === 'agent_message' && (!p.phase || p.phase === 'final_answer')) {
-      this.preserveReply(p.message);
-      this.reply = span;
-      this.current.answer = p.message || '';
-      this.current.pending = false;
+      // A clarification dialog can emit final_answer mid-execution.
+      // Legacy transcripts without task_started still settle on the reply.
+      this.current.pending = !!this.activeId;
     } else if (p.type === 'task_complete' || p.type === 'turn_aborted') {
       if (p.type === 'task_complete' && p.last_agent_message) {
         this.preserveReply(p.last_agent_message);
