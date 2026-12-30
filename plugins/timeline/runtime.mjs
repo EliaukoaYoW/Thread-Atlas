@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { topicsFor } from './overview.mjs';
 import { inlinePanelIcon } from './icon.mjs';
+import { segments, traceStamp } from './intents.mjs';
 import { locateRound, references, searchOnly, validateLink } from './navigate.mjs';
 import { readPair, remoteRoute } from './navigator.mjs';
 import { createAssistant } from './desktop-assistant.mjs';
@@ -157,6 +158,7 @@ async function save(id, turns, args) {
   for (const note of args.notes) {
     const {start,end,question,state} = note;
     const subset = target ? selectedTurns(turns,target) : range(turns, start, end);
+    if (subset.some(t=>segments(t)?.length>1)) throw Error('这一轮包含多个问题，请在时间线中选择具体问题重新提炼。');
     const problem = titleIssue(question,subset);
     if (problem) throw new Error('第 ' + start + ' 轮标题需改写。' + problem);
     if (start <= last || subset.some(t => t.pending) || !states.slice(0,-1).includes(state))
@@ -344,7 +346,7 @@ async function call({ name, arguments: args = {}, _meta },view) {
 }
 
 const navigationMode=async id=>searchOnly && (await canNavigate(id) ? 'navigator' : 'search');
-const viewRevision=(turns,source,prefs,navigation)=>fingerprint(['groups-v18',revisionOf(turns),source,prefs.grouping,
+const viewRevision=(turns,source,prefs,navigation)=>fingerprint(['groups-v19',revisionOf(turns),turns.map(t=>t.index?.stamp ?? traceStamp(t)),source,prefs.grouping,
   ...(navigation ? [navigation] : [])]);
 
 async function timeline(id,turns,args,{auto,compatible,slot,busy,force}) {
@@ -373,7 +375,7 @@ async function timeline(id,turns,args,{auto,compatible,slot,busy,force}) {
     ...(args.confirmOverview===true && {overviewCollapsed:await readCollapse(id)}) });
   const index = coverage(turns,source);
   const entries = entriesFor(turns,index,prefs.grouping);
-  for (const entry of entries) entry.links = references(id,turns,entry.start,entry.end,entry.rounds);
+  for (const entry of entries) entry.links = references(id,turns,entry.start,entry.end,entry.rounds,entry.slots);
   const topics=topicsFor(entries.filter(note=>!note.links.some(({round})=>turns[round-1]?.index?.sensitive)));
   return panel('当前会话共 ' + turns.length + ' 轮，归为 ' + entries.length + ' 个问题。', {
     entries, revision, total:turns.length, missing:index.missing.length,review,showDefault,busy,grouping:prefs.grouping,...progress,

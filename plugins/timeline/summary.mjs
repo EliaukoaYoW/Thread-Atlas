@@ -1,4 +1,6 @@
 import { choiceParts, comparedChange, explicitChange, recoveredReason, supportedReason } from './decision.mjs';
+import { addTrace, addressedSlot, earlierReport, evidenceKey, scopeSignature, segments } from './intents.mjs';
+import { issueKey } from './turn-data.mjs';
 import { bindingKey, topicHint } from './overview.mjs';
 import { adoption, contextualTopic } from './continuity.mjs';
 import { groupIssues, plain, subject } from './lifecycle.mjs';
@@ -396,12 +398,26 @@ function modelView(note, group, previous) {
 }
 
 export function indexNotes(turns, saved = [], automatic = [], filled = []) {
+  const plans=new Map(),scoped=[],split=new Set();
+  for (const [i,t] of turns.entries()) {
+    const parts=segments(t);
+    if (parts?.length>1) split.add(i+1);
+    if (parts?.length>1 || parts?.[0].events.length) plans.set(i+1,parts);
+  }
   const notes = new Map(saved.filter(n => Number.isInteger(n.start) && Number.isInteger(n.end) &&
     n.start >= 1 && n.end >= n.start && n.end <= turns.length &&
     (n.rounds===undefined || (Array.isArray(n.rounds) && n.rounds[0]===n.start && n.rounds.at(-1)===n.end &&
       n.rounds.every((n,i,a)=>Number.isInteger(n) && (!i || n>a[i-1])))) &&
-    (n.signature?.startsWith('v2-') ? n.signature==='v2-'+revisionOf(selectedTurns(turns,n)) :
-      n.signature===rangeSignature(selectedTurns(turns,n)))).map(n => [n.start, focusNote(n,selectedTurns(turns,n))]));
+    validSaved(n)).map(n => [n.start, focusNote(n,selectedTurns(turns,n))]));
+  function validSaved(n) {
+    if (!n.slots) return n.signature?.startsWith('v2-') ? n.signature==='v2-'+revisionOf(selectedTurns(turns,n)) :
+      n.signature===rangeSignature(selectedTurns(turns,n));
+    const rounds=members(n);
+    if (rounds.some(r=>split.has(r) ? !plans.get(r).some(p=>p.slot===n.slots[r]) : n.slots[r]!==undefined) ||
+        n.signature!==scopeSignature(turns,rounds,n.slots)) return false;
+    scoped.push(n);
+    return false;
+  }
   const covered = new Set();
   for (const note of notes.values()) for (const n of members(note)) covered.add(n);
   const byTurn = new Map(automatic.map(note => [note.turnId,note]));
@@ -412,15 +428,21 @@ export function indexNotes(turns, saved = [], automatic = [], filled = []) {
     const note = t.turnId && byTurn.get(t.turnId);
     const supplement = supplements.get(i+1);
     const valid = note && note.request === requestSignature(t) ? note :
-      supplement?.signature && supplement.signature === turnSignature(t) ? supplement : null;
+      supplement?.signature && supplement.signature === turnSignature(t) &&
+      (!supplement.parts || supplement.partsStamp===evidenceKey(t)) ? supplement : null;
     if (covered.has(i+1)) {
       if (valid) priorNotes.set(i+1,valid);
       return null;
     }
     if (valid) covered.add(i+1);
-    return valid ? focusNote(valid,[t]) : null;
+    return valid?.parts ? valid : valid ? focusNote(valid,[t]) : null;
   });
-  return {notes,completed,covered,priorNotes};
+  // Coverage counts executions, never the number of sibling cards. A
+  // refinement protects just its own slice of a split turn.
+  const refined=new Set(scoped.flatMap(n=>members(n).map(r=>issueKey(r,n.slots[r]))));
+  for (const n of scoped) for (const r of members(n))
+    if (!split.has(r) || plans.get(r).every(p=>!p.final || refined.has(issueKey(r,p.slot)))) covered.add(r);
+  return {notes,completed,covered,priorNotes,plans,split,scoped,refined};
 }
 
 export function organize(turns, saved = [], automatic = [], filled = []) {
@@ -565,6 +587,10 @@ function groupView(turns,{completed,priorNotes},{numbers,base,pr,relatedStart,su
       next=summarize(block.map(n=>turns[n-1]));
       if (numbers.length>1) for (const n of block) {
         const row=turns[n-1];
+        if (n!==end) {
+          const report=earlierReport(row);
+          if (report) history[n]=clip(report,190);
+        }
         if (!/为了|为避免|为保证|为确保|为防止|以便|因为|撤掉|撤回|撤销|弃用|放弃|未采纳|回滚/.test(row.answer)) continue;
         const single=block.length===1 ? next : summarize([row]);
         if (single.rationale || single.evolution)
@@ -601,14 +627,75 @@ function groupView(turns,{completed,priorNotes},{numbers,base,pr,relatedStart,su
     ...(Object.keys(history).length && {history})};
 }
 
-export function entriesFor(turns,index,grouping) {
-  return groupIssues(turns,index,grouping).map(issue=>{
-    const entry=groupView(turns,index,issue);
-    if (!entry.curated && entry.start>1 && !turns[entry.start-1].pending &&
-        !turns[entry.start-1].index?.sensitive && !turns[entry.start-2].index?.sensitive) {
-      const name=contextualTopic(turns[entry.start-1].question,index.completed[entry.start-2]);
-      if (name && (!entry.topic || entry.topic===index.completed[entry.start-1]?.topic)) entry.topic=name;
+// Feed lifecycle grouping individual goals while keeping every stored
+// signature, label, link and task counter attached to the original execution.
+// A linear view is allocated only for sessions containing siblings.
+function project(turns,index) {
+  if (!index.split?.size) return {turns,index};
+  const rows=[],ids=new Map(),origin=[null],completed=[],priorNotes=new Map(),notes=new Map();
+  const address=(round,slot)=>ids.get(issueKey(round,slot));
+  for (const [i,t] of turns.entries()) {
+    const round=i+1;
+    const parts=index.split.has(round) ? index.plans.get(round) : [null];
+    const prior=index.split.has(i) && index.plans.get(i);
+    const target=prior ? addressedSlot(prior,t.question) : undefined;
+    for (const p of parts) {
+      const slot=p?.slot;
+      const n=rows.length+1;
+      ids.set(issueKey(round,slot),n);
+      const record=index.completed[i] || index.priorNotes.get(round);
+      // A legacy combined answer provides no per-issue attribution.
+      // Retain it on disk but never paste it into every sibling.
+      const note=p ? record?.parts?.find(s=>s.slot===slot) : record;
+      rows.push(p?.turn || t);
+      origin.push({round,slot,source:t,...(target!==undefined && {target:address(i,target)})});
+      completed.push(note && !index.notes.has(round) ? note : null);
+      if (note) priorNotes.set(n,note);
     }
+  }
+  for (const base of [...index.notes.values(),...index.scoped]) {
+    const numbers=members(base).map(n=>address(n,base.slots?.[n]));
+    if (!base.slots && members(base).some(n=>index.split.has(n))) continue;
+    notes.set(numbers[0],{...base,start:numbers[0],end:numbers.at(-1),rounds:numbers});
+  }
+  return {turns:rows,index:{completed,notes,priorNotes},origin};
+}
+
+function toPhysical(entry,numbers,origin) {
+  const rounds=numbers.map(n=>origin[n].round);
+  const slots={};
+  for (const n of numbers) {
+    const {round,slot}=origin[n];
+    if (slot!==undefined) slots[round]=slot;
+  }
+  const {round,slot}=origin[entry.start];
+  entry.start=round;
+  entry.end=rounds.at(-1);
+  if (slot) entry.cardId=issueKey(round,slot);
+  if (Object.keys(slots).length) entry.slots=slots;
+  if (rounds.length!==entry.end-entry.start+1) entry.rounds=rounds;
+  else delete entry.rounds;
+  if (entry.relatedStart) {
+    const related=origin[entry.relatedStart];
+    entry.relatedStart=related.round;
+    if (related.slot) entry.relatedId=issueKey(related.round,related.slot);
+  }
+  if (entry.history) entry.history=Object.fromEntries(Object.entries(entry.history).map(([n,v])=>[origin[n].round,v]));
+}
+
+export function entriesFor(turns,index,grouping) {
+  const {turns:rows,index:view,origin}=project(turns,index);
+  return groupIssues(rows,view,grouping,origin).map(issue=>{
+    const entry=groupView(rows,view,issue);
+    const first=entry.start-1;
+    if (!entry.curated && first>0 && !rows[first].pending && !origin?.[first+1].slot &&
+        !rows[first].index?.sensitive && !rows[first-1].index?.sensitive) {
+      const name=contextualTopic(rows[first].question,view.completed[first-1]);
+      if (name && (!entry.topic || entry.topic===view.completed[first]?.topic)) entry.topic=name;
+    }
+    if (origin) toPhysical(entry,issue.numbers,origin);
+    if (index.plans?.size) addTrace(entry,members(entry).map(n=>[n,
+      index.plans.get(n)?.find(p=>p.slot===(entry.slots?.[n]??0))]));
     if (entry.automatic && !entry.curated && index.directory?.bindings) {
       const topic=topicHint(entry.question,index.directory.bindings[bindingKey(entry,turns)]);
       if (topic) {

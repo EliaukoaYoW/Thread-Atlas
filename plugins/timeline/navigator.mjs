@@ -4,7 +4,8 @@ import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { join } from 'node:path';
-import { bubble, chooseAnchor, questionVariants, rendered, validateLink } from './navigate.mjs';
+import { chooseAnchor, questionVariants, rendered, validateLink } from './navigate.mjs';
+import { promptText } from './intents.mjs';
 import { fullTurn, readable } from './turn-data.mjs';
 import { unsafe, skipRecording } from './semantics.mjs';
 
@@ -32,26 +33,26 @@ export async function readPair(home,id,now=Date.now()) {
 }
 
 const clean=text=>text.replace(/\s/gu,'');
-const variants=t=>questionVariants(bubble(t));
+const variants=(t,i)=>questionVariants(promptText(t,i));
 const digest=(nonce,s)=>createHash('sha256').update(nonce+'|'+s).digest('hex').slice(0,32);
 const excluded=t=>t.pending || t.index?.sensitive || skipRecording(t.question) ||
   unsafe.test(t.question) || unsafe.test(t.answer) || unsafe.test(rendered(readable(t.question)));
 
 export function remoteRoute(id,turns,link,pair,now=Date.now()) {
-  validateLink(id,turns,link);
+  const selectedPrompt=validateLink(id,turns,link);
   if (typeof pair?.sign!=='function' && (!validPair(pair) || pair.expires<=now || pair.expires-now>1800000 ||
       (pair.thread!==undefined && pair.thread!==id))) return {status:'not-paired'};
   const {round}=link;
   const selected=turns[round-1];
   if (excluded(selected)) return {status:'no-phrase'};
   const target=fullTurn(selected);
-  const anchor=chooseAnchor([target],1);
+  const anchor=chooseAnchor([target],1,false,selectedPrompt);
   if (!anchor) return {status:'no-phrase'};
   if (!anchor.question) return {status:'ambiguous'};
   const nonce=randomBytes(16).toString('hex');
   // One namespace per click. Only the exact target has to be read in full.
   // Omit ambiguous prefixes even when the collision is outside our budget.
-  const marks=new Map(), preview=new Set(variants(selected).map(clean));
+  const marks=new Map(), preview=new Set(variants(selected,selectedPrompt).map(clean));
   const add=(kind,s,n)=>{
     if (s.length<5 || s.length>8192) return;
     const token=kind+'-'+digest(nonce,s);
@@ -60,16 +61,23 @@ export function remoteRoute(id,turns,link,pair,now=Date.now()) {
   let prompt=0,prompts=0;
   for (let i=0;i<turns.length;i++) {
     const n=i+1,t=n===round ? target : turns[i];
-    if (n===round) prompt=prompts+1;
+    if (n===round) prompt=prompts+1+selectedPrompt;
     prompts+=turns[i].promptCount || 1;
-    // Even an ineligible row can repeat the same visible question.
-    const forms=variants(t);
-    if (n!==round && forms.some(v=>preview.has(clean(v)))) return {status:'ambiguous'};
-    if (excluded(t) || forms.some(v=>unsafe.test(v) || skipRecording(v))) continue;
-    for (const v of new Set(forms.map(clean))) {
-      if (n===round || !t.index || !v.includes('…')) add('atq',v,n);
-      if (v.length>28) add('atp',Array.from(v).slice(0,28).join(''),n);
+    // Every whole-question mark on the target round can confirm a hit.
+    // Never include the other requests from that execution as destinations.
+    const blocked=excluded(t);
+    for (let j=0;j<(t.trace?.length || 1);j++) {
+      if (n===round && j!==selectedPrompt) continue;
+      const forms=variants(t,j);
+      // Even a pending or protected turn may duplicate a visible prompt.
+      if (n!==round && forms.some(v=>preview.has(clean(v)))) return {status:'ambiguous'};
+      if (blocked || forms.some(v=>unsafe.test(v) || skipRecording(v))) continue;
+      for (const v of new Set(forms.map(clean))) {
+        if (n===round || !t.index || !v.includes('…')) add('atq',v,n);
+        if (v.length>28) add('atp',Array.from(v).slice(0,28).join(''),n);
+      }
     }
+    if (blocked) continue;
     for (const line of rendered(t.answer.slice(0,960)).split('\n').slice(0,24)) {
       const text=Array.from(clean(line)).slice(0,40).join('');
       if (text.length>=24) {add('ata',text,n);break;}

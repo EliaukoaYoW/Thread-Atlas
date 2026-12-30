@@ -17,6 +17,10 @@ const header=(extra={})=>line({id,session_id:id,creator_account_id:'owner',histo
 const cut=(prefix,override={})=>({thread_id:id,end_byte_offset:Buffer.byteLength(prefix),
   end_ordinal_exclusive:prefix.split('\n').length-1,...override});
 const edit=(prefix,extra={})=>header({history_base:cut(prefix),...extra});
+const segmentId=n=>'01a2b04f-f600-7000-b000-'+String(n).padStart(12,'0');
+const branch=(parent,prefix,prior=0)=>header({history_base:cut(prefix,{
+  thread_id:segmentId(parent),end_ordinal_exclusive:prior+cut(prefix).end_ordinal_exclusive
+})});
 const start=(turn_id,question,trigger='composer')=>
   line({type:'task_started',turn_id,turn_attribution:{turn_trigger:trigger}})+
   line({type:'item_completed',turn_id,item:{type:'UserMessage',content:[{type:'text',text:question}]}});
@@ -31,7 +35,7 @@ async function setup(t) {
   await mkdir(folder,{recursive:true});
   const read=createReader(root);
   t.after(async()=>{read.clear();await rm(root,{recursive:true,force:true});});
-  const file=(n=0,dir=folder)=>join(dir,'rollout-2026-12-'+dir.slice(-2)+'T12-00-0'+n+'-'+id+(n?'_'+other.slice(0,-1)+n:'')+'.jsonl');
+  const file=(n=0,dir=folder)=>join(dir,'rollout-2026-12-'+dir.slice(-2)+'T12-00-0'+n+'-'+id+(n?'_'+segmentId(n):'')+'.jsonl');
   return {root,file,read};
 }
 
@@ -96,7 +100,7 @@ test('repeated edits inherit each physical prefix once and can also cut back to 
   const second=edit(first)+turn('three');
   await writeFile(file(),first+turn('stale1'));
   await writeFile(file(1),second+turn('stale2'));
-  await writeFile(file(2),edit(second)+turn('four'));
+  await writeFile(file(2),branch(1,second,cut(first).end_ordinal_exclusive)+turn('four'));
   assert.deepEqual((await read(id)).map(v=>fullTurn(v).turnId),['one','two','three','four']);
   await writeFile(file(3),edit(first)+turn('other'));
   assert.deepEqual((await read(id)).map(v=>fullTurn(v).turnId),['one','two','other']);
@@ -155,4 +159,80 @@ test('the read-only active pointer wins over filename order and switching back i
   await assert.rejects(read(id),/索引/);
   select(join(root,'elsewhere',file().split('/').at(-1)));
   await assert.rejects(read(id),/索引/);
+});
+
+// Only the server's record counts and byte offsets are reproduced. All
+// events, messages, times and identities are generated locally.
+function padded(text,rows,bytes) {
+  const remaining=rows-cut(text).end_ordinal_exclusive;
+  const pad=line({type:'thread_settings_applied'}).repeat(remaining-1);
+  const size=bytes-Buffer.byteLength(text+pad+line({text:''},'response_item'));
+  assert.ok(remaining>0 && size>0);
+  const prefix=text+line({text:'x'.repeat(size)},'response_item')+pad;
+  assert.equal(Buffer.byteLength(prefix),bytes);
+  assert.equal(cut(prefix).end_ordinal_exclusive,rows);
+  return prefix;
+}
+
+test('successive edits use the exact parent segment and cumulative ordinals across the 353 + 81 boundary',async t=>{
+  const {file,read}=await setup(t);
+  const root=padded(header()+Array.from({length:6},(_,i)=>turn('r'+(i+1))).join(''),353,1276659);
+  const first=padded(edit(root)+turn('r7')+turn('r8'),81,353503);
+  await writeFile(file(),root+start('obsolete','放弃的内容')+aborted('obsolete'));
+  await writeFile(file(1),first+start('old','原第九轮')+aborted('old'));
+  const previous=await read(id);
+  const signatures=previous.slice(0,8).map(turnSignature);
+  const filled=signatures.map((signature,i)=>({round:i+1,signature,question:'已核验的目标'+(i+1),state:'已处理',outcome:'已处理'}));
+  // A more recent sibling has the very same byte boundary and row count.
+  // Matching by timestamp, ordinal or newline alone would revive its answer.
+  const cousin=padded(edit(root)+turn('wrong7')+turn('wrong8'),81,353503);
+  await writeFile(file(2),cousin+turn('wrong9'));
+  const current=branch(1,first,353)+turn('r9')+turn('r10')+start('r11','当前任务');
+  await writeFile(file(3),current);
+  const expected=Array.from({length:11},(_,i)=>'r'+(i+1));
+  for (const force of [false,true]) {
+    const turns=await read(id,{force});
+    assert.equal(turns.busy,true);
+    assert.deepEqual(turns.map(v=>fullTurn(v).turnId),expected);
+    assert.deepEqual(turns.slice(0,8).map(turnSignature),signatures);
+    const index=coverage(turns,{filled});
+    assert.deepEqual(index.missing,[9,10]);
+    assert.equal(entriesFor(turns,index).some(e=>e.state==='已中断'),false);
+  }
+  await appendFile(file(3),done('r11'));
+  const settled=await read(id);
+  assert.equal(settled.busy,false);
+  assert.deepEqual(settled.map(v=>fullTurn(v).turnId),expected);
+  const newPrefix=branch(1,first,353)+turn('r9');
+  await writeFile(file(4),branch(3,newPrefix,434)+turn('revised10'));
+  assert.deepEqual((await read(id)).map(v=>fullTurn(v).turnId),expected.slice(0,9).concat('revised10'));
+});
+
+test('named edit parents must belong to this chat, with complete records, consistent ownership and no cycles',async t=>{
+  const {file,read}=await setup(t);
+  const root=header()+turn('root');
+  const parent=edit(root)+turn('saved');
+  const count=cut(root).end_ordinal_exclusive;
+  await writeFile(file(),root+turn('stale'));
+  await writeFile(file(1),parent+turn('old'));
+  await writeFile(file(2).replace(id,other),parent+turn('foreign'));
+  for(const broken of [
+    branch(2,parent,count),branch(3,parent,count),
+    branch(1,parent,0),branch(1,parent,count+1),
+    branch(1,parent.slice(0,-1),count),branch(1,parent+'bad',count),
+    header({history_base:cut(parent,{thread_id:'../'+segmentId(1)})})
+  ]) {
+    await writeFile(file(3),broken+turn('new'));
+    await assert.rejects(read(id),/编辑/);
+  }
+  await writeFile(file(3),branch(1,parent,count)+turn('new'));
+  await writeFile(file(1),edit(root,{creator_account_id:'other'})+turn('saved')+turn('old'));
+  await assert.rejects(read(id),/归属/);
+  const loop=branch(3,parent,count)+turn('cycle');
+  await writeFile(file(1),loop);
+  await writeFile(file(3),branch(1,loop,count)+turn('new'));
+  await assert.rejects(read(id),/编辑/);
+  await writeFile(file(1),parent+turn('old'));
+  await writeFile(file(3),branch(1,parent,count)+turn('new'));
+  assert.deepEqual((await read(id)).map(t=>t.turnId),['root','saved','new']);
 });

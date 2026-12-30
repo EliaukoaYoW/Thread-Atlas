@@ -150,6 +150,8 @@ function candidate(clause) {
   const raw = clause.replace(/^(?:目前)?(?:对于|我想问的是|我关心的是|(?:真正|实际)的?(?:问题|需求)是|核心问题是|重点是)/,'')
     .replace(/(?:是)?怎么个说法[呢啊]?$|(?:是)?怎么回事$/,'').replace(strip,'');
   if (raw.length < 2 || filler.test(raw)) return null;
+  const document=raw.match(/^(?:编写|撰写|写|整理|生成)(?:一份|一个|一下)?(.{2,16}(?:文档|说明|手册|指南|报告|教程|清单|周报))$/);
+  if (document) return {label:document[1].length<5 ? document[1]+'编写' : document[1],score:9};
   const design=raw.match(/^(?:制定|设计)(.{2,18}(?:策略|规则|流程|标准|机制))$/);
   if (design) return {label:subject(design[1])+'设计',score:9};
   const rule=raw.match(/^(?:解释|说明)?(.{2,14}?)(?:是)?(?:如何|怎么|怎样)(?:来)?(划分|分配|归类|分类|判断|判定|分组|合并|拆分|归档|计算)$/);

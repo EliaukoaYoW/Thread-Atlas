@@ -1,6 +1,7 @@
 import { closeSync, constants, createReadStream, fstatSync, openSync, readSync } from 'node:fs';
 import { attachment, fullTurn, requestSignature, turnSignature } from './turn-data.mjs';
 import { skipRecording, unsafe } from './semantics.mjs';
+import { appendReport, indexSegments, traceStamp } from './intents.mjs';
 import { lstat } from 'node:fs/promises';
 import { history, isEdit, locate } from './rollout.mjs';
 import { join, resolve } from 'node:path';
@@ -52,7 +53,7 @@ function requestText(text) {
 
 // Materialise only the JSONL records contributing to this turn. A complete
 // signature is checked before any text is used, including after file rotation.
-function materialize(source,spans,turnId,signature) {
+function materialize(source,spans,turnId,signature,stamp) {
   const stale = '这轮问答已变化，请刷新时间线。';
   const fd = openSync(source.file,constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
@@ -70,7 +71,7 @@ function materialize(source,spans,turnId,signature) {
       log.ingest(JSON.parse(buffer.toString('utf8')));
     }
     const item = log.turns[0];
-    if (!item || turnSignature(item)!==signature) throw new Error(stale);
+    if (!item || turnSignature(item)!==signature || traceStamp(item)!==stamp) throw new Error(stale);
     return item;
   } finally { closeSync(fd); }
 }
@@ -83,21 +84,23 @@ function windowText(text,limit) {
     text.slice(0,head)+'\n…\n'+text.slice(head+3-limit);
   return Buffer.from(value).toString('utf8');
 }
-function makeLoader(source,spans,turnId,signature) {
-  return ()=>materialize(source,spans,turnId,signature);
+function makeLoader(source,spans,turnId,signature,stamp) {
+  return ()=>materialize(source,spans,turnId,signature,stamp);
 }
 
 const questionLimit = 240;
-function pendingTurn(time,question,turnId) {
+function pendingTurn(time,question,turnId,choice=false) {
   const turn = {time,question,answer:'',pending:true};
   // Host IDs are internal and must not change the shape of manual notes.
+  Object.defineProperty(turn,'trace',{value:[{offset:0,length:question.length,choice}]});
   Object.defineProperty(turn,'promptCount',{value:1,writable:true});
   Object.defineProperty(turn,'turnId',{value:turnId});
   return turn;
 }
 
 // Accept user-visible events only. Deliberately ignore response_item (including
-// environment instructions), private reasoning, command output and progress messages.
+// environment instructions), private reasoning and command output. A visible
+// completion report is kept separately from the final answer, never as a draft.
 export class Transcript {
   turns = [];
   current = null;
@@ -120,12 +123,24 @@ export class Transcript {
     const sensitive = skipRecording(t.question) || unsafe.test(t.question) || unsafe.test(t.answer);
     const spans = [...this.prompts,this.reply,end].filter(Boolean);
     // Replay starts at the original prompt, even if later attempts have new IDs.
-    const load = makeLoader(this.source,spans,this.initialTurnId,signature);
+    const stamp=traceStamp(t);
+    const load = makeLoader(this.source,spans,this.initialTurnId,signature,stamp);
     const bytes = spans.reduce((sum,span)=>sum+span[1],0);
-    Object.defineProperty(t,'index',{value:{signature,request,sensitive,load,bytes}});
+    Object.defineProperty(t,'index',{value:{signature,request,sensitive,load,bytes,stamp}});
+    if (!sensitive) {
+      indexSegments(t,windowText,questionLimit);
+      if (t.trace.length>1) for (const p of t.trace)
+        p.preview=windowText(t.question.slice(p.offset,p.offset+p.length),questionLimit);
+    }
     t.question = windowText(t.question,questionLimit);
     t.answer = windowText(t.answer,960);
     this.prompts = this.reply = null;
+  }
+
+  preserveReply(next) {
+    const {answer}=this.current;
+    if (answer && answer!==next && appendReport(this.current,answer) && this.reply)
+      this.prompts.push(this.reply);
   }
 
   ingest({ type, timestamp, payload: p },span) {
@@ -164,6 +179,8 @@ export class Transcript {
         const question = saved.clipped ? fullTurn(last).question : last.question;
         this.current = pendingTurn(last.time,question,p.turn_id);
         this.current.promptCount=last.promptCount;
+        this.current.trace.length=0;
+        for (const {offset,length,choice} of last.trace) this.current.trace.push({offset,length,choice});
         if (last.firstPromptLength) Object.defineProperty(this.current,'firstPromptLength',{value:last.firstPromptLength});
         if (last.hasImage) Object.defineProperty(this.current,'hasImage',{value:true});
         this.turns[this.turns.length-1] = this.current;
@@ -177,7 +194,10 @@ export class Transcript {
     }
     const item = p.type === 'item_completed' ? p.item : null;
     if (item?.type === 'UserMessage' || p.type === 'user_message') {
-      const question = requestText(item ? messageText(item) : p.message || '') || attachment;
+      if (p.turn_id && this.activeId && p.turn_id!==this.activeId) return;
+      const raw=item ? messageText(item) : p.message || '';
+      const question = requestText(raw) || attachment;
+      const choice=raw.trimStart().startsWith('<send_user_message_question_reply>') && question!==raw.trim();
       const hasImage = item ? item.content?.some(c=>/^(?:local_?|input_?)?image$/i.test(c.type)) :
         [p.images,p.local_images,p.localImages].some(list=>Array.isArray(list) && list.length>0);
       if (!this.current) {
@@ -185,13 +205,17 @@ export class Transcript {
         this.prompts = [span];
         this.reply = null;
         this.initialTurnId = p.turn_id || this.activeId;
-        this.current = pendingTurn(timestamp,question,this.initialTurnId);
+        this.current = pendingTurn(timestamp,question,this.initialTurnId,choice);
         this.turns.push(this.current);
-      } else if (!this.current.question.endsWith(question)) {
+      } else if (this.current.question.slice(this.current.trace.at(-1).offset)!==question) {
+        // Only collapse duplicate host events, not a shorter follow-up which
+        // happens to be a suffix of the previous user message.
+        this.preserveReply();
         this.prompts.push(span);
         this.reply = null;
-        // Steering and choice replies belong to the same summary, but the
-        // host renders them separately. Keep just the original bubble length.
+        this.current.trace.push({offset:this.current.question.length+1,length:question.length,choice});
+        // The host renders steering separately. Keep the original bubble length
+        // for old links, even when a later prompt opens a different issue.
         if (!this.current.firstPromptLength)
           Object.defineProperty(this.current,'firstPromptLength',{value:this.current.question.length});
         this.current.promptCount++;
@@ -215,16 +239,23 @@ export class Transcript {
       return;
     }
     if (p.turn_id && this.current.turnId && p.turn_id !== this.current.turnId) return;
-    if (item?.type === 'AgentMessage' && item.phase === 'final_answer') {
+    if ((item?.type==='AgentMessage' && item.phase==='commentary') ||
+        (p.type==='agent_message' && p.phase==='commentary')) {
+      if (appendReport(this.current,item ? messageText(item) : p.message) && span) this.prompts.push(span);
+    } else if (item?.type === 'AgentMessage' && item.phase === 'final_answer') {
+      const answer=messageText(item);
+      this.preserveReply(answer);
       this.reply = span;
-      this.current.answer = messageText(item);
+      this.current.answer = answer;
       this.current.pending = false;
     } else if (p.type === 'agent_message' && (!p.phase || p.phase === 'final_answer')) {
+      this.preserveReply(p.message);
       this.reply = span;
       this.current.answer = p.message || '';
       this.current.pending = false;
     } else if (p.type === 'task_complete' || p.type === 'turn_aborted') {
       if (p.type === 'task_complete' && p.last_agent_message) {
+        this.preserveReply(p.last_agent_message);
         this.current.answer = p.last_agent_message;
         this.reply = null;
       }
@@ -247,10 +278,13 @@ async function inherit(previous,cache,base,depth) {
   const {log}=cache;
   const {thread_id,end_byte_offset:end,end_ordinal_exclusive:count}=base ?? {};
   const invalid='编辑记录尚不完整，请稍后刷新时间线。';
-  if (thread_id!==log.id || !Number.isSafeInteger(end) || !Number.isSafeInteger(count) ||
+  if (typeof thread_id!=='string' || !uuid.test(thread_id) || !Number.isSafeInteger(end) || !Number.isSafeInteger(count) ||
       end<0 || count<0 || (!end)!==(!count) || depth>=64) throw new Error(invalid);
-  if (!end) return;
-  const parent=await previous(end);
+  if (!end) {
+    if (thread_id!==log.id) throw new Error(invalid);
+    return 0;
+  }
+  const parent=await previous(thread_id,end);
   const source=log.source;
   log.source={file:parent.file,ino:parent.ino,id:log.id};
   const rows=await append(previous,Object.assign(parent,{log}),end,depth+1);
@@ -258,12 +292,13 @@ async function inherit(previous,cache,base,depth) {
   log.interrupted=null;
   log.source=source;
   log.verified=false;
+  return rows;
 }
 
 async function append(previous,cache,size,depth=0) {
   const {file,log}=cache;
   const {id}=log;
-  let rows=0;
+  let rows=0,inherited=0;
   let tail = [];
   let skipped = 0;
   // Large attachments and internal responses frequently occupy a single
@@ -290,7 +325,7 @@ async function append(previous,cache,size,depth=0) {
       if (branch) {
         if (event.type!=='session_meta' || (event.payload.id || event.payload.session_id)!==id)
           throw new Error('编辑记录与会话标识不匹配。');
-        await inherit(previous,cache,event.payload.history_base,depth);
+        inherited=await inherit(previous,cache,event.payload.history_base,depth);
       }
       log.ingest(event,[offset,line.length]);
     }
@@ -304,7 +339,9 @@ async function append(previous,cache,size,depth=0) {
       } else tail.push(rest);
     }
   }
-  return rows;
+  // Bytes are local to this segment, but the exclusive ordinal counts
+  // every record retained from its ancestors, including their headers.
+  return inherited+rows;
 }
 
 function currentFile(root,id,file) {

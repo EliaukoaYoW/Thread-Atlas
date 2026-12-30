@@ -1,6 +1,6 @@
-import { fingerprint, members, turnSignature } from './turn-data.mjs';
+import { cardKey, fingerprint, members, turnSignature } from './turn-data.mjs';
 
-export const bindingKey=(note,turns)=>fingerprint([note.start,note.question,
+export const bindingKey=(note,turns)=>fingerprint([cardKey(note),note.question,
   members(note).map(n=>turnSignature(turns[n-1]))]).slice(0,32);
 
 // Local projection over issue titles. Never mine solution details or test
@@ -161,7 +161,7 @@ export function topicsFor(entries) {
     }
     const id=key(best);
     const group=groups.get(id) || {name:best,starts:[]};
-    group.starts.push(note.start);
+    group.starts.push(cardKey(note));
     // Entries are ordered by last activity, not by their first turn.
     // Reinsert an existing key so returning to a topic promotes it.
     groups.delete(id);

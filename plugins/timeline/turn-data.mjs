@@ -31,6 +31,12 @@ export const revisionOf = turns => fingerprint(turns.map(turnSignature));
 // revisited after a detour owns only the listed turns, never the entire span.
 export const members = ({start,end,rounds}) =>
   rounds ?? Array.from({length:end-start+1},(_,i)=>start+i);
+// The first prompt keeps the existing card key. Higher words identify
+// siblings without inventing negative, fractional or extra round numbers.
+export const cardKey = note => note.cardId ?? note.start;
+const slotStride = 0x100000000;
+export const issueKey = (round,slot=0) => round + slot * slotStride;
+export const issueRound = key => key % slotStride;
 export const selectedTurns = (turns,note) => note.rounds
   ? note.rounds.map(n=>turns[n-1]) : turns.slice(note.start-1,note.end);
 export function roundLabel(numbers) {

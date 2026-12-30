@@ -16,7 +16,11 @@ export function replayMetrics(turns,source,grouping,omit) {
   const index=coverage(turns,snapshot);
   const cards=entriesFor(turns,index,grouping);
   const rounds=cards.flatMap(members);
-  assert.deepEqual(rounds.sort((a,b)=>a-b),turns.map((_,i)=>i+1),'Missing or repeated rounds');
+  assert.deepEqual([...new Set(rounds)].sort((a,b)=>a-b),turns.map((_,i)=>i+1),'Missing rounds');
+  const assigned=cards.flatMap(card=>members(card).map(n=>[n,card.slots?.[n]??0]));
+  const expected=turns.flatMap((_,i)=>(index.plans.get(i+1) || [{slot:0}]).map(p=>[i+1,p.slot]));
+  const order=([a,b],[c,d])=>a-c || b-d;
+  assert.deepEqual(assigned.sort(order),expected.sort(order),'Missing or repeated issue within a turn');
   const groups=topicsFor(cards.filter(n=>members(n).every(r=>!turns[r-1].index?.sensitive)));
   const pending=cards.filter(n=>n.state==='待跟进');
   const merged=cards.filter(n=>members(n).length>1);
@@ -24,7 +28,7 @@ export function replayMetrics(turns,source,grouping,omit) {
     total+((text||'').match(/(?<=\p{Script=Han}) +(?=\p{Script=Han})/gu)?.length||0),0);
   return {
     fingerprint:fingerprint([turns.map(turnSignature),snapshot,grouping]).slice(0,16),
-    rounds:rounds.length,missing:index.missing.length,cards:cards.length,
+    rounds:turns.length,missing:index.missing.length,cards:cards.length,
     follow:pending.length,emptyFollow:pending.filter(n=>!n.remaining?.trim()).length,
     topics:groups.length,singletons:groups.filter(g=>g.starts.length===1).length,
     longest:Math.max(0,...cards.map(n=>members(n).length)),

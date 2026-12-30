@@ -3,6 +3,8 @@ import { data, activeFor, loadData, recordsFor, skipRecording, writeData } from 
 import { clip, fingerprint, indexNotes, states, turnSignature } from './summary.mjs';
 import { readSemantics, unsafe } from './semantics.mjs';
 import { fullTurn, historyQuestion } from './turn-data.mjs';
+import { issueKey } from './turn-data.mjs';
+import { evidenceKey } from './intents.mjs';
 import { titleIssue } from './title.mjs';
 
 const pathFor = id => join(data,id+'.backfill.json');
@@ -33,6 +35,7 @@ export function coverage(turns,{saved,automatic,filled,directory,titleAccess,aut
   for (const [i,t] of turns.entries()) {
     if (index.covered.has(i+1) || t.pending || t.aborted !== false || !t.answer.trim()) continue;
     if (t.index?.sensitive || skipRecording(t.question) || unsafe.test(t.question) || unsafe.test(t.answer)) continue;
+    if (index.split.has(i+1) && !index.plans.get(i+1).some(p=>p.final && !index.refined.has(issueKey(i+1,p.slot)))) continue;
     missing.push(i+1);
   }
   return {...index,missing,...(titleAccess===true && {titleAccess,autoTopics:autoTopics===true}),...(directory && {directory})};
@@ -89,11 +92,11 @@ export async function fill(id,turns,{batch,notes}) {
 export async function saveRows(id,turns,source,rows,notes,reviewCheck) {
   if (!Array.isArray(notes) || notes.length !== rows.length)
     throw new Error('每个返回的轮次都需一条摘要，请按原顺序补齐。');
-  function validate(row,note) {
+  function validate(row,note,target) {
     const {round,continues,question,state} = note;
     if (round !== row.round || typeof continues !== 'boolean' || (continues && !row.canLink))
       throw new Error('轮次不在本批范围内，或无法关联上一轮。');
-    const t = turns[round-1];
+    const t = target || turns[round-1];
     const problem = titleIssue(question,continues ? [turns[round-2],t] : [t]);
     if (problem) throw new Error('第 '+round+' 轮标题需改写。'+problem);
     if (!states.includes(state) || state==='进行中' || state==='已中断')
@@ -108,7 +111,20 @@ export async function saveRows(id,turns,source,rows,notes,reviewCheck) {
   // Explicit user batches keep their all-or-nothing contract.
   const additions=[];
   for (const [i,row] of rows.entries()) {
-    if (!reviewCheck) additions.push(validate(row,notes[i]));
+    if (reviewCheck && row.issues) {
+      const t=turns[row.round-1],parts=[];
+      for (const issue of row.issues) {
+        const n=notes[i]?.find(n=>n.part===issue.part);
+        if (!n || n.continues || n.round!==row.round) continue;
+        const input={round:row.round,canLink:false,question:issue.question,answer:issue.answer};
+        try {
+          const result=validate(input,reviewCheck(input,n),input);
+          const {round,signature,previous,related,...fields}=result;
+          parts.push({slot:issue.part,...fields});
+        } catch { /* An ungrounded sibling stays local. */ }
+      }
+      if (parts.length) additions.push({round:row.round,signature:turnSignature(t),partsStamp:evidenceKey(t),parts});
+    } else if (!reviewCheck) additions.push(validate(row,notes[i]));
     else if (notes[i]) {
       try { additions.push(validate(row,reviewCheck(row,notes[i]))); }
       catch { /* This round remains local. */ }

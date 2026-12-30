@@ -60,27 +60,36 @@ export async function locate(id,root) {
   throw new Error('找不到当前会话的本地记录。请确认此对话在本机运行且已保存。');
 }
 
-// history_base has an exclusive byte/record boundary, never a trusted path.
-// A second edit can cut back into the original file, before the first edit.
+// history_base.thread_id names the original thread or the suffix of an
+// earlier edit. Only calendar entries already matched to this thread may
+// supply a parent. A timestamp or a coincidentally valid newline is not an ID.
 export function history(root,id,file) {
   const paths=files(root,id);
-  return end=>predecessor(paths,file,end);
-}
-
-async function predecessor(paths,file,end) {
-  // Share one descending iterator across all ancestors of this edit.
-  for (;;) {
-    const {value:candidate,done}=await paths.next();
-    if (done) break;
-    if (basename(candidate)>=basename(file)) continue;
+  const seen=new Set([filename.exec(basename(file))?.[2]?.toLowerCase()]);
+  const byId=new Map();
+  return async (parent,end)=>{
+    const invalid='找不到编辑前的会话边界，请稍后刷新时间线。';
+    const key=parent.toLowerCase();
+    if (seen.has(key)) throw new Error('编辑记录中出现循环引用。');
+    seen.add(key);
+    // Reuse one directory iterator. A branch may skip intermediate edits,
+    // and multiple edits can have the same wall-clock timestamp.
+    while (!byId.has(key)) {
+      const {value:candidate,done}=await paths.next();
+      if (done) throw new Error(invalid);
+      const suffix=filename.exec(basename(candidate))[2]?.toLowerCase();
+      if (candidate===file || suffix===id) continue;
+      byId.set(suffix || id,candidate);
+    }
+    const candidate=byId.get(key);
     const handle=await open(candidate,constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
       const info=await handle.stat();
-      if (!info.isFile() || end>info.size) continue;
+      if (!info.isFile() || end>info.size) throw new Error(invalid);
       const last=Buffer.alloc(1);
       await handle.read(last,0,1,end-1);
-      if (last[0]===10) return {file:candidate,ino:info.ino,offset:0};
+      if (last[0]!==10) throw new Error(invalid);
+      return {file:candidate,ino:info.ino,offset:0};
     } finally {await handle.close();}
-  }
-  throw new Error('找不到编辑前的会话边界，请稍后刷新时间线。');
+  };
 }

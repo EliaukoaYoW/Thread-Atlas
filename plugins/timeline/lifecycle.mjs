@@ -1,7 +1,8 @@
-import { attachment, members, turnSignature } from './turn-data.mjs';
+import { attachment, issueKey, issueRound, members, turnSignature } from './turn-data.mjs';
 import { management, optedOut, skipRecording, unsafe } from './semantics.mjs';
 import { adoption, remedy, focusShift } from './continuity.mjs';
 import { intent } from './focus.mjs';
+import { addressedSlot } from './intents.mjs';
 
 const follow = /^(再(?!见)|那|然后|继续|所以|还是|同样|照这个|按(这个|上面|刚才|方案)|就用|这样|这个|它|为什么|还有吗|能否再|能看出|能查出|试试|换成|确认一下|结果呢|好的?$|可以[。！!]*$|不行|没用|仍然|现在呢|and\b|what about\b|try again|continue\b)|^.{1,18}也(能|可以|需要|有|要).{0,20}(吗|么|呢|？|\?)/i;
 const topicChange = /^(新问题|另一个|另外|接下来|换个|换一个|现在帮我|先不|其他问题|顺便|new (question|topic)|unrelated)/i;
@@ -173,7 +174,17 @@ function phaseBoundary(last,completed,note,text) {
 
 // Rebuild a per-thread index from validated summaries and bounded turn
 // previews. A rollback or edit therefore cannot leave a persistent alias.
-export function groupIssues(turns,{notes,completed},grouping='standard') {
+export function groupIssues(turns,{notes,completed},grouping='standard',origin) {
+  const physical=n=>origin?.[n]?.round ?? n;
+  const source=n=>origin?.[n]?.source ?? turns[n-1];
+  const byPart=new Map(),siblings=new Map();
+  function referenced(round,text) {
+    const parts=siblings.get(round);
+    if (!parts) return byRound.get(round);
+    const slot=addressedSlot(parts,text);
+    // A bare reference to a shared round cannot identify one of its goals.
+    if (slot!==undefined) return byRound.get(issueKey(round,slot));
+  }
   const issues=[], byRound=new Map(), byNumber=new Map(), byRepo=new Map(), byTitle=new Map();
   // Identical attachment placeholders do not imply a shared topic. An
   // explicit model link still joins a screenshot to the preceding issue.
@@ -185,7 +196,7 @@ export function groupIssues(turns,{notes,completed},grouping='standard') {
   }
   let last;
   function reset() {
-    byRound.clear(); byNumber.clear(); byRepo.clear(); byTitle.clear();
+    byPart.clear(); siblings.clear(); byRound.clear(); byNumber.clear(); byRepo.clear(); byTitle.clear();
     last=undefined;
   }
   for (let i=0;i<turns.length;i++) {
@@ -204,11 +215,11 @@ export function groupIssues(turns,{notes,completed},grouping='standard') {
     }
     const blocked=numbers.some(n=>boundary(turns[n-1]));
     const stale=note?.previous && (!i || (note.signature
-      ? note.previous!==turnSignature(turns[i-1]) || !(completed[i-1] || covered.has(i) || note.reviewLink)
-      : note.previous!==turns[i-1].turnId));
+      ? note.previous!==turnSignature(source(i)) || !(completed[i-1] || covered.has(i) || note.reviewLink)
+      : note.previous!==source(i).turnId));
     if (blocked || stale) reset();
     const text=plain(goals[i].question);
-    const independent=separate.test(text) || /^(?:另外|顺便|接下来).{0,10}(?:开发|实现|新增|新做)/.test(text);
+    const independent=!!origin?.[round]?.slot || separate.test(text) || /^(?:另外|顺便|接下来).{0,10}(?:开发|实现|新增|新做)/.test(text);
     const delivery=submit.test(text) && text.length<=100 && !topicChange.test(text) &&
       !/如何|怎么|什么|为什么|例如|比如|假设|是否|能否解释|不要提|暂不提|不用提/.test(text);
     const ref=blocked ? null : pullRequests(numbers.map(n=>
@@ -219,16 +230,21 @@ export function groupIssues(turns,{notes,completed},grouping='standard') {
     const back=text.match(/(?:回到|接着|继续|接续|针对|处理|之前的?)\s*第\s*(\d+)\s*轮/);
     const request=requestKey(text);
     const pointer=note?.related;
-    const linked=pointer && pointer.round<i && byRound.get(pointer.round);
+    const identity=pointer?.cardId ?? pointer?.round;
+    const linked=pointer && pointer.round<physical(round)-1 && issueRound(identity)===pointer.round &&
+      byRound.get(identity);
     const recalled=linked && !linked.base && referBack.test(text) &&
-      pointer.signature===turnSignature(turns[pointer.round-1]) ? linked : null;
-    const target=back ? byRound.get(+back[1]) : recalled ||
+      pointer.signature===turnSignature(source(linked.numbers[0])) ? linked : null;
+    const target=back ? referenced(+back[1],text) : recalled ||
       referBack.test(text) && (byTitle.get(alias) || byTitle.get(request));
     let issue;
     if (!base && !blocked && !stale && !independent && ref!==false) {
+      const addressed=!back && byPart.get(origin?.[round]?.target);
       if (owner) issue=owner;
       else if (target && compatible(ref,target.pr)) issue=target;
-      else if (!back && last && compatible(ref,last.pr) && !(ref && byNumber.has(ref.number) && !byPR)) {
+      else if (addressed && compatible(ref,addressed.pr) && (note?.previous ||
+          (grouping!=='strict' && iteration.test(text) && !topicChange.test(text)))) issue=addressed;
+      else if (!back && (!addressed || addressed===last) && last && compatible(ref,last.pr) && !(ref && byNumber.has(ref.number) && !byPR)) {
         const prior=[goals[last.numbers[0]-1],goals[last.numbers.at(-1)-1]];
         const feedback=(last.pr || last.submitted) && review.test(text) && !topicChange.test(text);
         const local=!note && !completed[last.numbers.at(-1)-1] && !last.base;
@@ -236,7 +252,7 @@ export function groupIssues(turns,{notes,completed},grouping='standard') {
         const shifted=!last.base && !last.pr && !last.submitted && last.numbers.at(-1)===i && !ref &&
           !['adopt','revise','verify'].includes(note?.relation) && !iteration.test(text) && !feedback && !delivery &&
           completed[i+1]?.previous && !boundary(turns[i+1]) &&
-          completed[i+1].previous===(completed[i+1].signature ? turnSignature(t) : t.turnId) &&
+          completed[i+1].previous===(completed[i+1].signature ? turnSignature(source(round)) : source(round).turnId) &&
           focusShift(completed[i-1],note,completed[i+1],text,goals[i+1]?.question);
         const infer=grouping!=='strict' && (accept || delivery || feedback || followStage.test(text) ||
           (!note && !last.base && last.numbers.at(-1)===i && controlFeedback(turns[i-1],t)) ||
@@ -254,7 +270,15 @@ export function groupIssues(turns,{notes,completed},grouping='standard') {
     }
     for (const n of numbers) {
       issue.numbers.push(n);
-      if (!blocked) byRound.set(n,issue);
+      if (!blocked) {
+        const slot=origin?.[n].slot;
+        byRound.set(issueKey(physical(n),slot),issue);
+        if (slot!==undefined) {
+          if (!siblings.has(physical(n))) siblings.set(physical(n),[]);
+          siblings.get(physical(n)).push({slot,turn:turns[n-1]});
+        }
+        if (origin) byPart.set(n,issue);
+      }
     }
     if (blocked) continue;
     if (delivery) issue.submitted=true;

@@ -55,6 +55,7 @@ Download `thread-atlas.zip` from the latest release, extract the entire folder, 
 | When you want to… | In the sidebar |
 | --- | --- |
 | Resume one of several tasks | Pick a topic in the session overview to see its decisions and open questions. |
+| Review requests added mid-turn | Enter `#4` to find every issue in turn four. Expand a card to see changes, withdrawals and results reported along the way. |
 | Understand why a fix changed | Expand a card to follow revisions, rejected options and retests. |
 | Check the original discussion | Press `/` to search, enter `#4` for turn four, then click the turn number. |
 | Return to where you were | Press `Esc` to clear the search and restore your reading position. |

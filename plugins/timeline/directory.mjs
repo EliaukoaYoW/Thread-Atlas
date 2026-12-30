@@ -1,7 +1,7 @@
 // Only approved issue titles go into the directory. Never persist the prompt,
 // examples, responses or a second copy of the timeline.
 import { entriesFor } from './summary.mjs';
-import { members, fingerprint, turnSignature } from './turn-data.mjs';
+import { cardKey, issueRound, members, fingerprint, turnSignature } from './turn-data.mjs';
 import { topicHint, topicsFor, bindingKey, entryTopic } from './overview.mjs';
 import { unsafe, skipRecording } from './semantics.mjs';
 
@@ -15,7 +15,11 @@ function approved(turns,index,grouping) {
     safeTitle(e.question) && !/待确认的讨论主题|图片内容待确认/.test(e.question) &&
     // A bridge turn may still be local. In that case only reuse an exact
     // stored title; never send a guessed local caption as a model title.
-    members(e).some(n=>index.completed[n-1]?.question===e.question) &&
+    members(e).some(n=>{
+      const record=index.completed[n-1];
+      const saved=record?.parts?.find(p=>p.slot===e.slots?.[n]) ?? record;
+      return saved?.question===e.question;
+    }) &&
     members(e).every(n=>{
       const t=turns[n-1];
       return !t.pending && !t.aborted && !t.index?.sensitive && !skipRecording(t.question) &&
@@ -31,13 +35,13 @@ function catalogue(entries,limit=12,establishedOnly=false) {
     for (const start of group.starts) shared.set(start,group.name);
   const map=new Map();
   for (let i=entries.length-1;i>=0;i--) {
-    const e=entries[i], name=shared.get(e.start) || entryTopic(e);
+    const e=entries[i], name=shared.get(cardKey(e)) || entryTopic(e);
     if (!name) continue;
     const id=topicId(name);
     if (!safeTitle(name)) continue;
     if (!map.has(id)) map.set(id,{id,name,issues:[]});
     const {issues}=map.get(id);
-    if (issues.length<2) issues.push({issueId:e.start,title:e.question});
+    if (issues.length<2) issues.push({issueId:cardKey(e),title:e.question});
   }
   // A run of recent one-off labels must not evict the established catalogue.
   const known=[...map.values()].filter(g=>g.issues.length>1);
@@ -47,7 +51,7 @@ function catalogue(entries,limit=12,establishedOnly=false) {
 function fragmentation(entries) {
   const topics=topicsFor(entries);
   const singletons=new Set(topics.filter(g=>g.starts.length===1).map(g=>g.starts[0]));
-  const recent=entries.slice(-10).filter(e=>singletons.has(e.start));
+  const recent=entries.slice(-10).filter(e=>singletons.has(cardKey(e)));
   const fragmented=entries.length>=6 && (singletons.size>=topics.length*0.65 || recent.length>=6);
   return {fragmented,singletons};
 }
@@ -79,12 +83,12 @@ export function planDirectory(turns,index,now,grouping) {
   if (index.directory && now<due) return {due};
   const selected=pending.slice(-maxBatch);
   if (selected.length<maxBatch && fragmented && !index.directory?.more) {
-    const revisit=seen.filter(e=>singletons.has(e.start));
+    const revisit=seen.filter(e=>singletons.has(cardKey(e)));
     selected.unshift(...revisit.slice(-Math.min(8,maxBatch-selected.length)));
   }
   const rows=selected.map(e=>{
     const topic=entryTopic(e);
-    return {issueId:e.start,title:e.question,...(topic && {topic})};
+    return {issueId:cardKey(e),title:e.question,...(topic && {topic})};
   });
   // Seed even the first batch with repeated labels from the whole session.
   // Only send issue numbers, approved titles and topic names.
@@ -136,8 +140,9 @@ export function resolveReference(note,catalogue,turns) {
   }
   if (note.relation==='new' || note.relation==='revisit' || note.confidence==='low') note.continues=false;
   if (note.confidence==='high' && note.relation==='revisit' && existing?.issues.some(e=>e.issueId===note.issueId)) {
-    const round=note.issueId;
-    if (round>0 && round<note.round) note.related={round,signature:turnSignature(turns[round-1])};
+    const round=issueRound(note.issueId);
+    if (Number.isSafeInteger(note.issueId) && round>0 && round<note.round && turns[round-1])
+      note.related={round,...(round!==note.issueId && {cardId:note.issueId}),signature:turnSignature(turns[round-1])};
   }
   return note;
 }

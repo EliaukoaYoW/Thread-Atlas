@@ -3,6 +3,8 @@ import { adoption, remedy } from './continuity.mjs';
 import { priorCatalogue, resolveReference } from './directory.mjs';
 import { headline, titleIssue } from './title.mjs';
 import { historyQuestion, fullTurn, turnSignature, fingerprint, members, revisionOf } from './turn-data.mjs';
+import { cardKey, issueKey } from './turn-data.mjs';
+import { reviewSegments, scopedTurn, scopeSignature } from './intents.mjs';
 import { clip, entriesFor, states } from './summary.mjs';
 import { unsafe, skipRecording, methodScore, resolveStatus, reportNote, tableRow, measurements, readSemantics } from './semantics.mjs';
 import { saveRows, notesPath } from './backfill.mjs';
@@ -113,9 +115,24 @@ export function reviewRows(turns,index,rounds,quality=defaults.quality,skipInval
   const rows=[];
   for (const round of rounds) {
     const prev=round-1;
-    const adjacent=rows.at(-1)?.round===prev;
+    if (index.split?.has(round)) {
+      // One scheduling slot per execution. Divide the normal excerpt budget
+      // between independent answers and never use one sibling as prior.
+      const eligible=reviewSegments(turns[round-1]).filter(p=>p.final && !index.refined.has(issueKey(round,p.slot)));
+      const limits=qualityLevels[quality];
+      const count=Math.max(1,eligible.length);
+      const share={question:Math.floor(limits.question/count),answer:Math.floor(limits.answer/count)};
+      const issues=eligible.map(p=>({part:p.slot,...extract({...p.turn,answer:p.final},share)}));
+      if (!issues.length || issues.some(p=>!p.answer || !p.question) || unsafe.test(JSON.stringify(issues))) {
+        if (skipInvalid) continue;
+        throw Error('无法提取安全的分项资料。');
+      }
+      rows.push({round,issues,canLink:false});
+      continue;
+    }
+    const adjacent=rows.at(-1)?.round===prev && !index.split?.has(prev);
     // If a planned predecessor was rejected, do not send it as context.
-    const prior=rounds.includes(prev) || !prev ? undefined : priorFor(turns[prev-1],
+    const prior=rounds.includes(prev) || !prev || index.split?.has(prev) ? undefined : priorFor(turns[prev-1],
       index.completed[prev-1] || [...index.notes.values()].find(n=>n.end===prev));
     const row={round,...extract(turns[round-1],qualityLevels[quality]),canLink:adjacent || !!prior,prior};
     if (!row.answer || unsafe.test(JSON.stringify(row))) {
@@ -136,12 +153,13 @@ export const jobKeys=(id,turns,rounds)=>rounds.map(n=>fingerprint([id,n,turnSign
 // Resolve the card on the server. A start number is never authority to read
 // the interval through its end: unrelated questions can be interleaved.
 export function refinementPlan(turns,index,start,grouping) {
-  const card=entriesFor(turns,index,grouping).find(e=>e.start===start);
+  const card=entriesFor(turns,index,grouping).find(e=>cardKey(e)===start);
   if (!card) throw Error('这条摘要已变化，请刷新后重试。');
   const rounds=members(card);
   if (rounds.length>48) throw Error('这条摘要超过单次提炼范围，已保留原摘要。');
-  const subset=rounds.map(n=>turns[n-1]);
-  const signature='v2-'+revisionOf(subset);
+  const {slots}=card;
+  const subset=rounds.map(n=>scopedTurn(turns[n-1],slots?.[n]));
+  const signature=slots ? scopeSignature(turns,rounds,slots) : 'v2-'+revisionOf(subset);
   const digest=fingerprint([rounds,signature,card,grouping]);
   // Every member gets space, with a fixed combined text budget for long cards.
   const limits={question:Math.min(800,Math.floor(6000/rounds.length)),
@@ -154,25 +172,27 @@ export function refinementPlan(turns,index,start,grouping) {
     if (!row.answer || unsafe.test(JSON.stringify(row))) throw Error('没有可安全提炼的摘录。');
     return row;
   });
-  return {rounds,signature,digest,payload:{round:start,turns:rows}};
+  return {rounds,signature,digest,...(slots && {slots}),payload:{round:card.start,turns:rows}};
 }
 
 export async function commitRefinement(id,turns,source,index,job) {
   const plan=refinementPlan(turns,index,job.start,job.grouping);
-  const {rounds,signature,payload}=plan;
+  const {rounds,signature,payload,slots}=plan;
   const result=job.notes?.[0];
   const proof=typeof result?.evidence==='string' && payload.turns.findLast(t=>compact(t.answer).includes(compact(result.evidence)));
   if (plan.digest!==job.digest || !Array.isArray(job.notes) || job.notes.length!==1 || !proof ||
       result?.continues!==false || !states.includes(result.state) || ['已中断','进行中'].includes(result.state) ||
-      titleIssue(result.question,rounds.map(n=>turns[n-1])) ||
+      titleIssue(result.question,rounds.map(n=>scopedTurn(turns[n-1],slots?.[n]))) ||
       (result.state==='已验证' && proof!==payload.turns.at(-1)))
     throw Error('未能核对整条摘要。');
   // Never concatenate excerpts to manufacture a continuous quote. The final
   // outcome and the earlier trade-off can be grounded in different answers.
-  const note=checkReviewNote({...proof,round:job.start},result,payload.turns);
-  const saved=source.saved.filter(n=>!rounds.some(r=>n.rounds ? n.rounds.includes(r) : r>=n.start && r<=n.end));
+  const start=payload.round;
+  const note=checkReviewNote({...proof,round:start},result,payload.turns);
+  const saved=source.saved.filter(n=>!rounds.some(r=>
+    (n.rounds ? n.rounds.includes(r) : r>=n.start && r<=n.end) && n.slots?.[r]===slots?.[r]));
   const end=rounds.at(-1);
-  saved.push({start:job.start,end,...(end-job.start+1!==rounds.length && {rounds}),
+  saved.push({start,end,...(slots && {slots}),...(end-start+1!==rounds.length && {rounds}),
     question:note.question,...readSemantics(note),state:note.state,signature,
     ...(note.rationale && {checkedReason:true})});
   await writeData(notesPath(id),saved);
@@ -230,10 +250,17 @@ export async function commitReview(id,turns,source,index,job) {
   if (job.digest!==fingerprint([jobKeys(id,turns,job.rounds),rows])) throw Error('摘要资料已变化。');
   // A truncated array may omit a round. Align only an ordered subset of
   // the requested IDs. Unknown, duplicate or reordered IDs are ambiguous.
-  if (!Array.isArray(job.notes) || job.notes.length>rows.length || job.notes.some((note,i)=>
-      !job.rounds.includes(note?.round) || (i && note.round<=job.notes[i-1].round)))
-    throw Error('返回的摘要顺序有误。');
-  const aligned=rows.map(row=>job.notes.find(n=>n.round===row.round));
+  const expected=rows.flatMap(row=>row.issues?.map(p=>[row.round,p.part]) ?? [[row.round,0]]);
+  let last=-1;
+  if (!Array.isArray(job.notes) || job.notes.length>expected.length) throw Error('返回的摘要顺序有误。');
+  const multipart=rows.some(row=>row.issues);
+  for (const n of job.notes) {
+    const pos=expected.findIndex(([round,part])=>n?.round===round && (multipart ? n.part===part : !n.part));
+    if (pos<=last) throw Error('返回的摘要顺序有误。');
+    last=pos;
+  }
+  const aligned=rows.map(row=>row.issues ? job.notes.filter(n=>n.round===row.round) :
+    job.notes.find(n=>n.round===row.round));
   return saveRows(id,turns,source,rows,aligned,(row,note)=>
     resolveReference(checkReviewNote(row,note),rows[0]?.catalogue || [],turns));
 }

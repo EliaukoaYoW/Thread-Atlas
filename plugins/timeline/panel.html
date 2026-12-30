@@ -196,6 +196,16 @@
   .roundList{display:flex;gap:6px;flex-wrap:wrap}
   .roundLink{display:inline-flex;align-items:center;gap:6px;color:var(--ink);font-weight:500;padding:4px 7px;background:var(--paper);border:1px solid var(--line);border-radius:6px}
   .historyLabel{display:block;font-weight:500;line-height:1.55;padding:0 3px 3px}
+  .summary[aria-expanded=true] .milestone{display:none}
+  .line.milestone,.executionLog .event[data-role="阶段成果"]{align-items:center}
+  .stackedLabel{display:inline-flex;flex-direction:column;align-items:center;white-space:nowrap;line-height:1.3;vertical-align:middle}
+  .event[data-role="阶段成果"] .eventRole{display:flex;align-items:center;gap:5px}
+  .executionLog{clear:both;margin:4px 3px 6px;display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 9px;line-height:1.6}
+  .executionLog .event{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline}
+  .event .eventRole{color:var(--sub);font-size:var(--small);white-space:nowrap}
+  .event .message{color:color-mix(in srgb,var(--ink) 82%,var(--sub));overflow-wrap:anywhere;min-width:0}
+  .event[data-role="此前汇报"] .message{color:var(--sub)}
+  .event[data-role="阶段成果"] .eventRole{color:var(--accent)}
   .roundList.history{clear:both;display:grid;grid-template-columns:minmax(0,1fr);gap:0}
   .history .roundLink{display:grid;grid-template-columns:max-content minmax(0,1fr) auto;align-items:center;gap:8px;text-align:left;padding:8px 3px;background:transparent;border-color:transparent;line-height:1.55}
   .history .roundNumber{min-width:4em;white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -682,6 +692,8 @@ function stamp(iso) {
     ? '昨天' : (d.getFullYear() === now.getFullYear() ? '' : d.getFullYear() + '年') + (d.getMonth()+1) + '月' + d.getDate() + '日';
   return day + ' ' + d.toTimeString().slice(0,5);
 }
+// The rendered card and the execution a user sees need not be one-to-one.
+const cardKey=note=>note.cardId ?? note.start;
 function roundLabel({start,end,rounds}) {
   if (!rounds) return '第 '+start+(start===end?'':'–'+end)+' 轮';
   const parts=[];
@@ -734,10 +746,10 @@ function drawRefine(button) {
 function refine(box,note) {
   if (note.state==='已中断') return;
   const button=el('button','refine');
-  button.dataset.refineStart=note.start;
+  button.dataset.refineStart=cardKey(note);
   if (!note.curated && !note.automatic) button.dataset.local='true';
   button.innerHTML='<svg width="14" height="14" aria-hidden="true"><use href="#i-retry"/></svg><span></span>';
-  button.onclick=()=>requestTask('refine',note.start);
+  button.onclick=()=>requestTask('refine',cardKey(note));
   const message=el('span','taskError');
   message.setAttribute('role','status');
   box.append(button,message);
@@ -821,7 +833,12 @@ async function requestTask(action,start) {
     if (!cancel) send({id:-(++seq),method:'tools/call',params:{name:'timeline_refresh',
       arguments:{panelBuild:currentBuild(),revision:snapshot.revision,watch:watchId,task:{action:'cancel',key}}}});
     if (cancel) tasks.set(action,old);
-    else tasks.set(action,{...intent,state:'failed',sending:false,message:error.message});
+    else if (/^编辑记录尚不完整|^找不到编辑前的会话边界/.test(error.message)) {
+      // This is a transcript read error, not a model failure. The next
+      // successful refresh clears it without retrying a paid task.
+      tasks.delete(action);
+      refreshFailed(error);
+    } else tasks.set(action,{...intent,state:'failed',sending:false,message:error.message});
     if (cancel) refreshError.textContent='未确认取消，请重试。';
     paintTasks();
   }
@@ -1656,7 +1673,7 @@ function presentation(note) {
   }
   return {action,outcome,details:details.join(' '),brief};
 }
-function fields({kind,state,cause,action,rationale,attempt,evolution,outcome,remaining,caveat}) {
+function fields({kind,state,cause,action,rationale,attempt,evolution,milestone,outcome,remaining,caveat}) {
   const report=kind==='咨询' || kind==='其他';
   const decision=(evolution || rationale) && action && !['仅建议','已中断','进行中','待跟进'].includes(state);
   return [
@@ -1664,16 +1681,27 @@ function fields({kind,state,cause,action,rationale,attempt,evolution,outcome,rem
     [kind==='排查' ? '方法' : kind==='选型' ? '选择' : report ? '要点' : decision ? '最终方案' : '方案',action],
     [kind==='选型' ? '理由' : '选择理由',rationale],
     [kind==='选型' ? '取舍' : '方案演进',evolution],
-    ['尝试',!action && attempt],
+    ['尝试',!action && attempt],['阶段成果',milestone,'milestone'],
     [state==='仅建议' ? '建议' : report && state==='已答复' ? '回答' :
       decision && kind!=='选型' && kind!=='排查' ? '结果' : '结论',outcome],
     ['说明',caveat],['未决',remaining]
   ].filter(([,text])=>text);
 }
+// Keep the semantic label intact for search, speech and copy. Only the
+// visual label wraps, so the body keeps the same inset as its neighbours.
+function fieldLabel(cls,label,round) {
+  const tag=el('span',cls,round?'第 '+round+' 轮 ':'');
+  if (label==='阶段成果') {
+    const stacked=el('span','stackedLabel');
+    stacked.append(el('span','',label.slice(0,2)),el('span','',label.slice(2)));
+    tag.append(stacked);
+  } else tag.append(label);
+  return tag;
+}
 function formatNote(note,markdown=false) {
   const {state,question}=note;
   const range=roundLabel(note)+'，'+state+(note.pr?'（'+note.pr+'）':'');
-  if (!markdown) return [question,range,...fields(note).map(row=>row.join('  '))].join('\n');
+  if (!markdown) return [question,range,...fields(note).map(([label,text])=>label+'  '+text)].join('\n');
   const escape=value=>value.replace(/\s+/g,' ').replace(/[\\\x60*_[\]~|]/g,'\\$&')
     .replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
   return '## '+escape(question)+'\n\n'+range+'\n\n'+fields(note)
@@ -1749,7 +1777,7 @@ function updateExport(rows,active) {
 function summaryActions(box,note,locateButton) {
   const actions=el('div','summaryActions');
   if (locateButton) actions.append(locateButton);
-  if (!preview) refine(actions,note);
+  if (!preview && !note.localEvidenceOnly) refine(actions,note);
   const copy=el('button','copyNote');
   copy.innerHTML='<svg width="14" height="14" aria-hidden="true"><use href="#i-copy"/></svg>';
   copy.append(el('span','','复制摘要'));
@@ -1761,16 +1789,30 @@ function summaryActions(box,note,locateButton) {
 function expand(node,note,reveal) {
   const box = el('div','source');
   const single=note.start===note.end;
-  box.id = 'q'+note.start;
+  box.id = 'q'+cardKey(note);
   const list = el('div',note.history?'roundList history':'roundList');
   const locateButton = el('button','locate','在时间线中查看');
-  locateButton.onclick = ()=>locate(note.start);
+  locateButton.onclick = ()=>locate(cardKey(note));
   const result = el('div','jumpResult');
   result.setAttribute('role','status');
   if (note.relatedStart) {
     const related=el('button','relatedIssue','查看关联问题（第 '+note.relatedStart+' 轮）');
-    related.onclick=()=>locate(note.relatedStart);
+    related.onclick=()=>locate(note.relatedId ?? note.relatedStart);
     box.append(related);
+  }
+  if (note.trace?.length) {
+    const log=el('div','executionLog');
+    const name=single?'本轮记录':'轮内记录';
+    log.setAttribute('role','list');
+    log.setAttribute('aria-label',name);
+    for (const {round,role,text} of note.trace) {
+      const item=el('div','event');
+      item.setAttribute('role','listitem');
+      item.dataset.role=role;
+      item.append(fieldLabel('eventRole',role,single?null:round),el('span','message match',text));
+      log.append(item);
+    }
+    box.append(el('span','historyLabel',name),log);
   }
   if (!single) {
     box.append(locateButton);
@@ -1802,7 +1844,7 @@ function expand(node,note,reveal) {
   } else summaryActions(box,note,single ? locateButton : null);
   node.querySelector('.card').append(box);
   markRound(node,note);
-  if (note.history && search.value) highlight(box,parseQuery(search.value.trim().toLowerCase()).terms);
+  if ((note.history || note.trace) && search.value) highlight(box,parseQuery(search.value.trim().toLowerCase()).terms);
   if (reveal) requestAnimationFrame(()=>{
     if (!box.isConnected || !node.matches(':focus-within')) return;
     const target = box.querySelector('.target') || box.querySelector('.history .roundLink:has(mark)') ||
@@ -1812,15 +1854,16 @@ function expand(node,note,reveal) {
   });
 }
 function entry(note) {
-  const { start, end, state } = note;
+  const { end, state } = note;
+  const start=cardKey(note);
   const node = el('section','node' + (state === '进行中' ? ' live' : ''));
   const btn = el('button','summary');
   const meta = el('span','meta');
   const label=roundLabel(note);
   const rounds = el('button','rounds',note.rounds && label.length>12?'共 '+note.rounds.length+' 轮':label);
-  const single = start===end;
+  const single = note.start===end;
   rounds.append(roundIcon(single));
-  rounds.title = single ? roundAction('第 '+start+' 轮') : '选择要定位的轮次'+(note.rounds?'（'+label+'）':'');
+  rounds.title = single ? roundAction('第 '+note.start+' 轮') : '选择要定位的轮次'+(note.rounds?'（'+label+'）':'');
   rounds.setAttribute('aria-label',rounds.title);
   rounds.disabled = note.state==='进行中';
   rounds.classList.toggle('direct',single);
@@ -1842,7 +1885,7 @@ function entry(note) {
   meta.append(badge);
   const heading = el('span','heading');
   heading.innerHTML = '<svg class="arrow" width="16" height="16" aria-hidden="true"><use href="#i-chevron"/></svg>';
-  if (single && state!=='进行中') {
+  if (single && !note.trace && state!=='进行中') {
     btn.classList.add('single');
     heading.insertAdjacentHTML('beforeend','<svg class="more" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="2.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="13.5" cy="8" r="1.3"/></svg>');
   }
@@ -1856,7 +1899,7 @@ function entry(note) {
   if (display.details) lines.push(['细节',display.details,'technical']);
   for (const [label,text,style] of lines) {
     const item = el('span','line '+(style || (label==='未决'?'unresolved':'')));
-    item.append(el('span','label',label),el('span','copy match',text));
+    item.append(fieldLabel('label',label),el('span','copy match',text));
     btn.append(item);
   }
   if (note.evolution && !single && note.history) {
@@ -1864,7 +1907,7 @@ function entry(note) {
     changes.insertAdjacentHTML('beforeend','<svg width="14" height="14" aria-hidden="true" style="transform:rotate(90deg)"><use href="#i-chevron"/></svg>');
     btn.append(changes);
   }
-  if (note.history) {
+  if (note.history || note.trace) {
     const hint=el('span','line historyMatch');
     hint.hidden=true;
     hint.append(el('span','label'),el('span','copy match'));
@@ -1875,7 +1918,7 @@ function entry(note) {
   node.append(meta,card);
   function setOpen(open,reveal=false) {
     btn.setAttribute('aria-expanded',String(open));
-    btn.title = (open?'收起':'展开')+(single?'摘要操作':note.evolution && note.history?'方案演进':note.history?'逐轮记录':'轮次索引');
+    btn.title = (open?'收起':'展开')+(single?(note.trace?'本轮记录':'摘要操作'):note.evolution && note.history?'方案演进':note.history?'逐轮记录':'轮次索引');
     if (!single) rounds.setAttribute('aria-expanded',String(open));
     const box=node.querySelector('.source');
     if (open) {
@@ -1962,7 +2005,7 @@ function topicSummary(group) {
   return lead+(/[。！？…，；：]$/.test(lead) ? '' : /[.!?,;:]$/.test(lead) ? ' ' : '。')+second;
 }
 function openSource(note) {
-  const item=rowsByStart.get(note.start);
+  const item=rowsByStart.get(cardKey(note));
   if (!item?.row.isConnected) return;
   showBack('返回概览');
   back.brief=true;
@@ -2044,7 +2087,7 @@ function indexBrief(data,byStart) {
   topicNames.clear();
   for (const row of data.topics || []) {
     const notes=row.starts.map(n=>byStart.get(n)).filter(Boolean);
-    for (const n of notes) topicNames.set(n.start,row.name);
+    for (const n of notes) topicNames.set(cardKey(n),row.name);
     if (notes.length) topics.push({name:row.name,notes,pending:notes.findLast(pendingNote)});
   }
   if (topic && !topics.some(g=>g.name===topic)) {
@@ -2336,14 +2379,14 @@ function render() {
     if (prNumber) return n.pr==='PR #'+prNumber;
     if (round !== null && !includesRound(n,round)) return false;
     if (!terms.length) return true;
-    const haystack = [n.question,n.topic,topicNames.get(n.start),n.pr,n.cause,n.action,n.rationale,n.attempt,n.evolution,n.outcome,n.remaining,n.caveat,n.kind,n.state].join(' ').toLowerCase();
+    const haystack = [n.question,n.topic,topicNames.get(cardKey(n)),n.milestone,n.pr,n.cause,n.action,n.rationale,n.attempt,n.evolution,n.outcome,n.remaining,n.caveat,n.kind,n.state].join(' ').toLowerCase();
     const missing=terms.filter(term=>!haystack.includes(term));
     if (!missing.length) return true;
-    if (!n.history) return false;
-    const hits=Object.entries(n.history).filter(([i,text])=>(round===null || +i===round) &&
-      missing.every(term=>text.toLowerCase().includes(term)));
-    if (!hits.length) return false;
-    historyHits.set(n.start,hits[0]);
+    const records=[...Object.entries(n.history || {}),
+      ...(n.trace || []).map(e=>[e.round,e.text,e.role])].filter(([i])=>round===null || +i===round);
+    const matches=term=>records.find(([,text,role])=>((role || '')+' '+text).toLowerCase().includes(term));
+    if (!missing.every(matches)) return false;
+    historyHits.set(cardKey(n),matches(missing[0]));
     return true;
   });
   stateCounts=new Map([['',found.length]]);
@@ -2374,20 +2417,20 @@ function render() {
   // Keep detached rows for the current revision, including expanded indexes.
   // Clearing a filter should not need another request for the same transcript.
   const rows = visible.map(note => {
-    let item = rowsByStart.get(note.start);
+    let item = rowsByStart.get(cardKey(note));
     if (!item) {
       const {row,setOpen} = entry(note);
-      row.dataset.start = note.start;
+      row.dataset.start = cardKey(note);
       row.dataset.end = note.end;
       item = {row,note,setOpen,query:''};
-      rowsByStart.set(note.start,item);
+      rowsByStart.set(cardKey(note),item);
     }
     if (item.query !== q) {
       const hint=item.row.querySelector('.historyMatch');
       if (hint) {
-        const hit=historyHits.get(note.start);
+        const hit=historyHits.get(cardKey(note));
         hint.hidden=!hit;
-        hint.firstChild.textContent=hit?'历史第 '+hit[0]+' 轮':'';
+        hint.firstChild.textContent=hit?(hit[2] || '历史第 '+hit[0]+' 轮'):'';
         hint.lastChild.textContent=hit?hit[1]:'';
       }
       highlight(item.row,terms);
@@ -2553,7 +2596,7 @@ function goToEdge(top) {
   if (top) hideBack();
   else if (scrollY>4 && !back) {
     const start=bookmark().start;
-    if (start && start!==Number(list.firstElementChild?.dataset.start) && start!==Number(list.lastElementChild?.dataset.start)) showBack('返回第 '+start+' 轮');
+    if (start && start!==Number(list.firstElementChild?.dataset.start) && start!==Number(list.lastElementChild?.dataset.start)) showBack('返回第 '+(rowsByStart.get(start)?.note.start ?? start)+' 轮');
   }
   const button = (top ? list.firstElementChild : list.lastElementChild)?.querySelector('.summary');
   if (button) navigateTo(button,top ? 'start' : 'end');
@@ -2580,16 +2623,14 @@ function show(data,force=false) {
   } else if (!reviewOnly && snapshot && JSON.stringify(oldEnd) !== JSON.stringify(newEnd)) {
     unseen = !follow;
   }
-  const updated = new Map(data.entries.map(n => [n.start,n]));
+  const updated = new Map(data.entries.map(n => [cardKey(n),n]));
   // Move expansion only from real members, never intervening questions.
-  if (snapshot) for (const note of data.entries) {
-    if (note.start === note.end) continue;
-    for (const {round:n} of note.links) {
-      if (n===note.start) continue;
-      for (const open of [expanded,folded]) if (open.has(n)) {
-        open.delete(n);
-        open.add(note.start);
-      }
+  if (snapshot) {
+    const previous=new Map(snapshot.entries.map(n=>[n.links?.[0]?.key,cardKey(n)]));
+    for (const note of data.entries) for (const link of note.links || []) {
+      if (!link.key || link.round===note.start) continue;
+      const key=previous.get(link.key);
+      for (const open of [expanded,folded]) if (open.delete(key)) open.add(cardKey(note));
     }
   }
   const focused = document.activeElement?.closest('.node');

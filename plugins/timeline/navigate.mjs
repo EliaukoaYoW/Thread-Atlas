@@ -2,11 +2,13 @@ import { locator } from './mac-locator.mjs';
 import { fingerprint, fullTurn, turnSignature, members, readable } from './turn-data.mjs';
 import { unsafe, skipRecording } from './semantics.mjs';
 
-const keyFor = (id,round,t) => fingerprint([id,round,turnSignature(t)]);
-export function references(id,turns,start,end,rounds) {
+import { promptText, segments, evidenceKey } from './intents.mjs';
+const keyFor = (id,round,t,slot=0) => slot ? fingerprint([id,round,evidenceKey(t),slot]) :
+  fingerprint([id,round,turnSignature(t)]);
+export function references(id,turns,start,end,rounds,slots) {
   return members({start,end,rounds}).map(round=>{
     const t=turns[round-1];
-    return {round,time:t.time,key:keyFor(id,round,t),pending:t.pending};
+    return {round,time:t.time,key:keyFor(id,round,t,slots?.[round]),pending:t.pending};
   });
 }
 
@@ -73,10 +75,10 @@ export function questionVariants(raw) {
 const compact=text=>text.replace(/\s/g,'');
 const blocked=text=>unsafe.test(text) || skipRecording(text);
 export const bubble=t=>t.question.slice(0,t.firstPromptLength);
-export function chooseAnchor(turns,round,forSearch=false) {
+export function chooseAnchor(turns,round,forSearch=false,slot=0) {
   const t = fullTurn(turns[round-1]);
   if (t.pending || skipRecording(t.question) || unsafe.test(t.question) || unsafe.test(t.answer)) return null;
-  const question=bubble(t);
+  const question=slot ? promptText(t,slot) : bubble(t);
   const all=readable(t.question);
   if (unsafe.test(plain(all)) || skipRecording(plain(all))) return null;
   const decoded=question===t.question ? all : readable(question);
@@ -98,7 +100,7 @@ export function chooseAnchor(turns,round,forSearch=false) {
     // Later steering messages are separate bubbles. Check them for
     // collisions, but never promote their text above the original prompt.
     const text=plain(all)+'\n'+answer;
-    const candidates=[...questions,...phrases(answer)];
+    const candidates=slot ? questions : [...questions,...phrases(answer)];
     const remaining=new Set(candidates.filter(s=>text.includes(s) && text.indexOf(s)===text.lastIndexOf(s)));
     for (let i=0;i<turns.length && remaining.size;i++) {
       if (i===round-1) continue;
@@ -114,9 +116,9 @@ export function chooseAnchor(turns,round,forSearch=false) {
     (other.question.includes(phrase) || other.answer.includes(phrase)));
   // A quote can contain every phrase without being the same user message.
   // Identical prompts, including clipped previews, still need a unique reply.
-  const preview=new Set(questionVariants(bubble(turns[round-1])).map(compact));
-  const duplicate=turns.some((other,i)=>i!==round-1 &&
-    questionVariants(bubble(other)).some(v=>preview.has(compact(v))));
+  const preview=new Set(questionVariants(promptText(turns[round-1],slot)).map(compact));
+  const duplicate=turns.some((other,i)=>(other.trace || [null]).some((_,j)=>
+    (i!==round-1 || j!==slot) && questionVariants(promptText(other,j)).some(v=>preview.has(compact(v)))));
   if (questions.length && question.length<=8192 && !duplicate) {
     const common=questions.filter(s=>question.includes(s) && display.includes(s));
     const clean=phrases(display).filter(s=>decoded.includes(s));
@@ -126,7 +128,8 @@ export function chooseAnchor(turns,round,forSearch=false) {
     return {phrase,distinct:unique(phrase),question:[...new Set([question,...variants])].flatMap(questionStamp)};
   }
   // Equivalent renderings must not be distinguished by formatting alone.
-  const candidates=duplicate ? phrases(t.answer) : [...questions,...phrases(t.answer)];
+  if (slot && duplicate) return questions.length ? {phrase:questions[0],distinct:false} : null;
+  const candidates=slot ? questions : duplicate ? phrases(t.answer) : [...questions,...phrases(t.answer)];
   const phrase=candidates.find(unique);
   if (phrase) return {phrase,distinct:true};
   const fallback=questions[0]||candidates[0];
@@ -145,21 +148,23 @@ function prefixId(text) {
 
 // Use the bounded in-memory previews. Suppress duplicate markers even if
 // only one occurrence would fit in the window around the destination.
-function directionGuide(turns,round) {
+function directionGuide(turns,round,slot) {
   const seen=new Map(),replies=new Map(),extra=new Set();
   let prompts=0,prompt=0;
   for (let i=0;i<turns.length;i++) {
     const t=turns[i];
-    if (i===round-1) prompt=prompts+1;
+    if (i===round-1) prompt=prompts+1+slot;
     prompts+=t.promptCount || 1;
     if (t.index?.sensitive || skipRecording(t.question) || unsafe.test(t.question) || unsafe.test(t.answer)) continue;
-    const forms=questionVariants(bubble(t));
-    if (forms.some(blocked)) continue;
-    const ids=new Set(forms.map(prefixId));
-    const primary=ids.values().next().value;
-    for (const id of ids) {
-      if (id!==primary) extra.add(id);
-      if (id) seen.set(id,seen.has(id) ? 0 : i+1);
+    for (let j=0;j<(t.trace?.length || 1);j++) {
+      const forms=questionVariants(promptText(t,j));
+      if (forms.some(blocked)) continue;
+      const ids=new Set(forms.map(prefixId));
+      const primary=ids.values().next().value;
+      for (const id of ids) {
+        if (j || id!==primary) extra.add(id);
+        if (id) seen.set(id,seen.has(id) ? 0 : i+1);
+      }
     }
     // A virtual page may contain only the answer. A long, unique line can
     // confirm the current page, never the destination. No answer text in IPC.
@@ -196,16 +201,20 @@ function directionGuide(turns,round) {
 export const searchOnly=process.platform==='linux';
 export function validateLink(id,turns,{round,key}) {
   const t = turns[round-1];
-  if (!Number.isSafeInteger(round) || !t || key!==keyFor(id,round,t))
-    throw new Error('轮次已变化，请刷新时间线。');
+  if (Number.isSafeInteger(round) && t) {
+    if (key===keyFor(id,round,t)) return 0;
+    for (const {slot,prompt} of segments(t) || [])
+      if (slot && key===keyFor(id,round,t,slot)) return prompt;
+  }
+  throw new Error('轮次已变化，请刷新时间线。');
 }
 export async function locateRound(id,turns,{round,key,begin},reveal=searchOnly ? null : locator.reveal) {
-  validateLink(id,turns,{round,key});
-  const anchor = chooseAnchor(turns,round,reveal===null);
+  const slot=validateLink(id,turns,{round,key});
+  const anchor = chooseAnchor(turns,round,reveal===null,slot);
   if (!anchor) return {status:'no-phrase'};
   if (!anchor.question && !anchor.distinct) return {status:'ambiguous',phrase:anchor.phrase};
   if (reveal===null) return {status:'search',phrase:anchor.phrase};
-  const guide=directionGuide(turns,round);
+  const guide=directionGuide(turns,round,slot);
   if (begin===true) guide.begin=1;
   if (anchor.question) guide.question=anchor.question;
   const status=await reveal(anchor.phrase,guide);
