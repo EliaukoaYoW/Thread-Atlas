@@ -6,7 +6,7 @@ import { fullTurn, imageOnly, revisionOf, rangeSignature, turnSignature, request
 export { fingerprint, turnSignature } from './turn-data.mjs';
 import { focusNote, headline, inspectionTitle, titleIssue } from './title.mjs';
 
-import { classify, confirmedCause, failed, openIssue, unresolved, passed, conjecture, suggestion, resolveStatus,
+import { classify, informationKind, reportNote, prose, tableRow, confirmedCause, failed, openIssue, unresolved, passed, conjecture, suggestion, resolveStatus,
   measurements, finding, methodScore, reporting, unsafe } from './semantics.mjs';
 
 export const states = ['已处理', '已验证', '仅建议', '待跟进', '已答复', '已中断', '进行中'];
@@ -23,7 +23,7 @@ function evidence(s) {
     return !example && !/^(?:#{1,6}\s|>|:codex-annotation\{)/.test(row);
   }).join('\n');
 }
-const parts = s => plain(evidence(s)).split(/\n+|(?<=[。！？!?])(?![”’」』）)\]】])|(?<=\.)\s+/u)
+const parts = s => plain(prose(evidence(s))).split(/\n+|(?<=[。！？!?])(?![”’」』）)\]】])|(?<=\.)\s+/u)
   .map(x=>x.trim()).filter(x=>x.length>2 && !/^[|”’」』）)\]】]/.test(x));
 // Separate a concrete change from adjacent test or delivery clauses without
 // splitting the steps of a method (e.g. "记录条目，随后恢复偏移").
@@ -135,7 +135,7 @@ function directFacts(t) {
       if (storage.test(t.question) && !/\d\s*(?:[kmgt]i?b|字节)/i.test(cells[1])) continue;
       if (cells[0].length<=24 && cells[1].length<=40)
         measured = cells[0]+(storage.test(t.question) && !/占用|大小/.test(cells[0])?'占用':'')+' '+cells[1]+'。';
-    } else if (line && !/^(?:如果|可能|假设|预计|建议)/.test(line)) {
+    } else if (line && !tableRow(line) && !/^(?:如果|可能|假设|预计|建议)/.test(line)) {
       for (const sentence of line.split(/(?<=[。！？])/)) {
         if (history.test(t.question) && history.test(sentence) &&
             /(?:并?没[有]?|不会|无需|不再|未|不|只|仅|已经|确实|会)[^。]{0,12}(?:保存|复制|存储|备份|写入|存放|读取|存一份)/.test(sentence) &&
@@ -149,11 +149,42 @@ function directFacts(t) {
     return {question:headline([t]),kind:'咨询',state:'已答复',action:'',outcome:clip(measured+answer,165)};
 }
 
+// Prefer the answer and its limitations over descriptions of earlier work.
+// When the answer is entirely a table, keep only complete labelled rows.
+function reportAnswer(answer) {
+  const rows=parts(answer).filter(s=>!suggestion.test(s) && !/[?？：:]$/.test(s));
+  if (rows.length) {
+    const conclusion=rows.find(s=>/^(?:结论|总体|核心|要点|结果|总结|综合来看)/.test(s)) || rows[0];
+    const limit=rows.find(s=>s!==conclusion && /局限|限制|仍然?|但|无法|不支持|风险/.test(s));
+    return clip(sentences([trimLabel(conclusion),limit || rows.find(s=>s!==conclusion)]),165);
+  }
+  const lines=evidence(answer).split('\n');
+  const cells=line=>line.trim().replace(/^\||\|$/g,'').split('|').map(s=>s.trim());
+  const header=lines.findIndex(line=>line.includes('|') && cells(line).every(s=>/^:?-{3,}:?$/.test(s)));
+  if (header<1) return '';
+  const cell=s=>s.replace(/[*\x60]/g,'').trim();
+  const labels=cells(lines[header-1]).map(cell),facts=[];
+  if (labels.length<2 || labels.some(s=>!s)) return '';
+  for (const line of lines.slice(header+1)) {
+    const values=cells(line).map(cell);
+    if (values.length!==labels.length || values.some(s=>!s)) break;
+    const fact=values.map((s,i)=>labels[i]+'为'+s).join('，')+'。';
+    if (sentences([...facts,fact]).length>165) break;
+    facts.push(fact);
+    if (facts.length===2) break;
+  }
+  return sentences(facts);
+}
+
 function summarize(group) {
   const direct = group.length===1 && directFacts(group[0]);
   if (direct) return direct;
   const last = group.at(-1);
   const request = group[0].question;
+  if (!last.pending && !last.aborted && group.every(t=>informationKind(t.question))) {
+    const outcome=reportAnswer(last.answer);
+    if (outcome) return {question:headline(group),kind:informationKind(last.question),state:'已答复',action:'',outcome};
+  }
   let action = '', cause = '', outcome = '', remaining = '', proposal = '', attempt = '', evolution = '';
   let rationale='';
   let verified = false, deferred = false, hasWork = false;
@@ -163,6 +194,7 @@ function summarize(group) {
         /^(?:保留|继续使用|已确认|好的|就按|按此)/.test(t.answer) && !/改用|改为|换成|替换|\d/.test(t.answer)) continue;
     const decision=/(?:撤掉|撤回|撤销|弃用|放弃|未采纳|回滚)/.test(t.answer) ? localChange(t) : '';
     if (decision) evolution=decision;
+    const informational=!!informationKind(t.question) || classify(t.question)==='咨询';
     const rows = parts(t.answer).flatMap(clauses);
     const paused = pause.test(t.question);
     const replacing = replaceAttempt.test(t.question);
@@ -210,7 +242,7 @@ function summarize(group) {
       }
       const step = text.replace(explicitMethod,'');
       const control=/^(?:现在|目前|现已支持)(?:点击|按下|打开).{1,28}(?:会|即可|可直接)/.test(step);
-      const score = methodScore(step,control || explicitMethod.test(text));
+      const score = methodScore(step,control || explicitMethod.test(text),informational);
       if (score) {
         if (revoked.test(issue) && /^(?:最终|已)?(?:采用|改用|改为|换成|切换|回退到)/.test(step)) issue='';
         if (failedAttempt && score >= 4) {
@@ -290,9 +322,17 @@ function summarize(group) {
 // Normalize only the view, including pre-0.6 records. Never rewrite the user's
 // saved summary or splice an old method into an explicitly abandoned approach.
 function modelView(note, group, previous) {
-  const {question,kind,cause} = note;
-  let {state,remaining = '',outcome = ''} = note;
-  const original = note.action || '';
+  const report=reportNote(note,group.map(t=>t.question));
+  const {question,kind,cause} = report;
+  let {state,remaining = '',outcome = ''} = report;
+  const original = prose(report.action || '');
+  outcome=prose(outcome);
+  if (report!==note) {
+    outcome ||= reportAnswer(group.at(-1).answer);
+    return resolveStatus({question,kind,state,action:'',outcome,remaining,
+      ...(cause && {cause}),...(note.topic && {topic:note.topic}),...(note.caveat && {caveat:note.caveat})},
+      {question:group.at(-1).question,stored:true});
+  }
   const allSteps = parts(original).flatMap(clauses);
   const revokedAt = allSteps.findLastIndex(s=>revoked.test(s));
   const steps = allSteps.slice(revokedAt+1);
@@ -499,7 +539,7 @@ function groupView(turns,{completed,priorNotes},{numbers,base,pr,relatedStart,su
     if (numbers.length>1) {
       for (const n of numbers.slice(0,j)) {
         const old=priorNotes.get(n);
-        if (old) history[n]=clip(old.evolution || old.action || old.outcome || old.remaining || '',64);
+        if (old) history[n]=clip(old.evolution || prose(old.action || '') || prose(old.outcome || '') || old.remaining || '',64);
       }
       if (j<numbers.length && !history[base.end]) history[base.end]=clip(view.outcome || view.action || view.question,64);
     }
@@ -510,9 +550,9 @@ function groupView(turns,{completed,priorNotes},{numbers,base,pr,relatedStart,su
     if (note) {
       next=modelView(note,[t],view);
       if (numbers.length>=2) {
-        const change=sentences([next.evolution,next.attempt || (next.action && note.action),
+        const change=sentences([next.evolution,next.attempt || (next.action && prose(note.action || '')),
           next.rationale && note.action && !note.action.replace(/防止/g,'避免').includes(next.rationale) && '选择理由为'+next.rationale]);
-        const result=note.outcome || note.remaining;
+        const result=prose(note.outcome || '') || next.outcome || note.remaining;
         if (change || result) history[round]=techNames(joinFacts(clip(change,190),clip(result||'',108)));
       }
       j++;

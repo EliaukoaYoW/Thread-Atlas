@@ -4,7 +4,7 @@ import { priorCatalogue, resolveReference } from './directory.mjs';
 import { headline, titleIssue } from './title.mjs';
 import { historyQuestion, fullTurn, turnSignature, fingerprint, members, revisionOf } from './turn-data.mjs';
 import { clip, entriesFor, states } from './summary.mjs';
-import { unsafe, skipRecording, methodScore, resolveStatus, measurements, readSemantics } from './semantics.mjs';
+import { unsafe, skipRecording, methodScore, resolveStatus, reportNote, tableRow, measurements, readSemantics } from './semantics.mjs';
 import { saveRows, notesPath } from './backfill.mjs';
 import { writeData } from './automatic.mjs';
 import { defaults, qualityLevels } from './preferences.mjs';
@@ -188,7 +188,7 @@ function supportedChange(r,quote,text,action) {
   return confirmedChange(r.answer,r.question,quote,text,action);
 }
 export function checkReviewNote(r,note,evidenceRows=[r]) {
-  const {evidence,changeEvidence,...n}=note;
+  const {evidence,changeEvidence,...n}=reportNote(note,evidenceRows.map(row=>row.question));
   // An unsupported rationale should not cost a retry or overwrite a sound result.
   if (n.evolution) {
     const change=evidenceRows.map(row=>supportedChange(row,changeEvidence,n.evolution,n.action)).find(Boolean);
@@ -202,7 +202,7 @@ export function checkReviewNote(r,note,evidenceRows=[r]) {
   if (n.round!==r.round || typeof evidence!=='string' || compact(evidence).length<3 || evidence.length>90 ||
       !compact(r.answer).includes(compact(evidence)) || typeof n.outcome!=='string' || typeof n.action!=='string' ||
       (!n.outcome.trim() && !n.remaining?.trim()) || (n.action && compact(n.action)===compact(n.outcome)) ||
-      progress.test(n.action) || (n.action && !methodScore(n.action,true) && !retest.test(n.action)))
+      tableRow(n.outcome) || progress.test(n.action) || (n.action && !methodScore(n.action,true) && !retest.test(n.action)))
     throw Error('缺少可核对的结论或具体方法。');
   // A prior note provides context, not evidence of a new test (or its
   // absence). Keep the current result even if the model appended a recap.

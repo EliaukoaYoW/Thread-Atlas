@@ -1,11 +1,10 @@
-## What's new in v0.33.0
+## What's new in v0.33.1
 
-- **Related questions stay together.** New summaries reuse existing topics. When too many issues form separate topics, Thread Atlas groups them in the background.
-- **Your original solution stays visible.** Small revisions add to the main approach. A release or a local update changes the result without replacing the explanation of how the problem was solved.
-- **See what changed and why.** Cards retain supported decisions and reversals. A local development build no longer implies a request to publish a release.
-- **A quieter footer.** Summary progress and cancellation share a compact row. The overview arrow stays still.
+- **Retry a summary without waiting for other chats.** If a summary fails validation, only that turn backs off. A click on **补齐摘要** or **重新提炼** can start one request during an automatic cooldown, with a three-second guard against repeated clicks. This request counts toward your allowance. Subsequent batches follow your schedule.
+- **See when work will resume.** Waits over two minutes use hours and minutes. The last two minutes count down every second without extra requests. Failed requests now explain network, sign-in, timeout and usage-limit errors.
+- **Review PRs without confusing past changes with new work.** Recaps and impact analyses show answers or findings. Local summaries skip broken Markdown table fragments and keep complete, labeled rows when a table is the only source.
 
-**Change to background processing.** With background summaries enabled, chats without a saved preference now automatically group fragmented topics. This uses account allowance. The grouping task sends issue titles, IDs, topic names and example titles to Codex without the original messages. To opt out, turn off **用模型整理本会话的历史主题** in timeline settings and save. Previously saved opt-outs are respected.
+The installer and Linux update now include the MIT license.
 
 - For a remote Linux session, update the plugin on the server as well as on your Mac.
 - Use `thread-atlas.zip` for installation. The smaller `thread-atlas-linux-update.zip` is for the Linux in-panel updater only.
@@ -31,14 +30,13 @@ For manual installation on macOS, download **thread-atlas.zip** under Assets. Ch
 
 New installations use your ChatGPT allowance to summarize selected conversation excerpts. For local summaries only, use `sh Install.command --local-only`.
 
-## v0.33.0 更新内容
+## v0.33.1 更新内容
 
-- **减少零散主题。** 新摘要优先沿用已有主题。单独成组的问题过多时，后台会按标题重新整理。
-- **多轮修订保留核心方案。** 微调会追加到原方案，发布或热更新只更新交付结果。短追问也更容易接回前一轮。
-- **回顾改动与取舍。** 有原文依据时保留撤回的做法和选择理由。仅要求热更新开发版时，不再因为未发布新版而标记待跟进。
-- **简化底栏。** 补齐进度和取消操作合并在一行，概览箭头保持静止。
+- **单轮摘要未通过核验，只延后该轮重试。** 自动任务冷却期间，点击「补齐摘要」或「重新提炼」仍可发起一次请求。连续点击间隔至少 3 秒，手动请求计入账号用量，后续批次按设置的频率运行。
+- **倒计时随剩余时间更新。** 超过两分钟时显示小时和分钟，最后两分钟逐秒倒计时，不增加网络请求。请求失败时会区分网络、登录、超时和额度限制。
+- **区分历史回顾与本轮实施。** PR 汇总和效果分析按回答或结论展示。提炼本地摘要时会跳过残缺的 Markdown 表格片段，只有表格时按列名整理完整行。
 
-**后台处理的默认行为有变化。** 安装或升级后，开启后台模型且未单独设置的会话会在主题分散时自动整理，使用账号额度。主题整理任务只发送问题标题、编号、主题名和代表标题，不附问答原文。可在时间线设置中关闭「用模型整理本会话的历史主题」并保存。此前已保存的关闭选择继续生效。
+完整安装包和 Linux 更新包均已附带 MIT 许可证。
 
 - 使用 Linux 远程会话时，请在 Mac 和远程服务器上分别更新插件。
 - 手动安装使用 `thread-atlas.zip`。较小的 `thread-atlas-linux-update.zip` 仅供 Linux 面板内更新使用。

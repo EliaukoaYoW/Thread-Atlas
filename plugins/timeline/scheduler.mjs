@@ -6,7 +6,7 @@ import { bindDirectory, planDirectory } from './directory.mjs';
 import { coverage, directoryPath } from './backfill.mjs';
 import { selectRounds, reviewRows, jobKeys, commitReview, refinementPlan, commitRefinement } from './review.mjs';
 import { fingerprint } from './turn-data.mjs';
-import { reviewWithCodex } from './review-worker.mjs';
+import { reviewWithCodex, failureMessage } from './review-worker.mjs';
 import { defaults, schedules } from './preferences.mjs';
 
 import { backgroundMode } from './background-mode.mjs';
@@ -68,14 +68,18 @@ function nextStart(history,rate) {
 
 export async function reserve(dir,now,id,turns,index,frequency=defaults.frequency,directory,task) {
   return ledger(dir,now,history=>{
-    const next=nextStart(history,schedules[frequency]);
+    // A click authorizes one immediate probe. Keep the shared reservation
+    // and rate accounting, then pace later fill batches normally.
+    const manual=task?.action==='fill' || task?.action==='refine';
+    const next=manual && !task.started ? (history.at(-1)?.at??-Infinity)+3000 :
+      nextStart(history,schedules[frequency]);
     if (next>now) return {result:{next,limited:true}};
     const failures=new Map();
     for (const row of history) for (const {key,count} of row.failed||[])
       failures.set(key,{count,until:row.finished+retryDelays[count-1]});
     const excluded=new Set();
     let retryAt=Infinity;
-    if (failures.size) for (const n of index.missing) {
+    if (!manual && failures.size) for (const n of index.missing) {
       const failed=failures.get(jobKeys(id,turns,[n])[0]);
       if (failed?.until>now) {
         excluded.add(n);
@@ -85,7 +89,6 @@ export async function reserve(dir,now,id,turns,index,frequency=defaults.frequenc
     if (task?.action==='refine') {
       const key=fingerprint(['refine',id,task.digest]);
       const failed=failures.get(key);
-      if (failed?.until>now) return {result:{next:failed.until,limited:true}};
       history.push({at:now});
       return {save:true,result:{at:now,keys:[key],attempts:[1+(failed?.count||0)],
         rounds:[task.start],retry:!!failed}};
@@ -118,7 +121,7 @@ async function finish(dir,now,job,accepted) {
     const failed=job.keys.flatMap((key,i)=>accepted.includes(job.planned[i]) ? [] :
       [{key,count:Math.min(retryDelays.length,job.attempts[i])}]);
     if (failed.length) row.failed=failed;
-    if (!accepted.length && job.rounds.length) row.outage=true;
+    if (job.failure) row.outage=true;
     return {save:true};
   });
 }
@@ -129,7 +132,12 @@ function start(job,rows,run) {
   // thing that crosses back into the serialized MCP loop is bounded JSON.
   Promise.resolve().then(()=>run(rows,signal,job.quality,job.retry)).then(notes=>{
     if (!signal.aborted) job.notes=notes;
-  }).catch(()=>{}).finally(()=>{ job.done=true; });
+  }).catch(error=>{
+    job.failure=failureMessage(error);
+  }).finally(()=>{
+    if (signal.aborted && !job.controller.signal.aborted) job.failure=failureMessage(signal.reason);
+    job.done=true;
+  });
 }
 
 export function createScheduler({run=reviewWithCodex,clock=Date.now,dir=data}={}) {
@@ -160,8 +168,8 @@ export function createScheduler({run=reviewWithCodex,clock=Date.now,dir=data}={}
   }
   function status(id,watch) {
     if (owner?.id!==id || owner.watch!==watch) return [];
-    return [...tasks.values()].map(({key,action,start,state,count,total,next})=>
-      ({key,action,start,state,count,total,...(state==='limited' && {wait:Math.max(0,next-clock())})}));
+    return [...tasks.values()].map(({key,action,start,state,count,total,next,message})=>
+      ({key,action,start,state,count,total,...(message && {message}),...(state==='limited' && {wait:Math.max(0,next-clock())})}));
   }
   const occupied=(id,watch)=>!!nextTask() && owner.id===id && owner.watch!==watch;
   function request({id,watch,task,turns,source,preferences=defaults}) {
@@ -247,8 +255,10 @@ export function createScheduler({run=reviewWithCodex,clock=Date.now,dir=data}={}
         if (t) {
           t.count+=accepted.length;
           if (t.targets) for (const n of done.planned) t.targets.delete(n);
-          if (!accepted.length) settle(t,'failed');
-          else if (t.targets?.size) t.state='queued';
+          if (!accepted.length) {
+            t.message=done.failure || '本次摘要未通过核验，已保留原有内容。';
+            settle(t,'failed');
+          } else if (t.targets?.size) t.state='queued';
           else settle(t,t.targets && t.count<t.total?'failed':'saved');
         }
         await finish(dir,now,done,accepted);
@@ -302,7 +312,7 @@ export function createScheduler({run=reviewWithCodex,clock=Date.now,dir=data}={}
       if (task) Object.assign(task,{state:'limited',next:plan.next});
       return current.status=plan.limited?'limited':'ready';
     }
-    if (task) task.state='running';
+    if (task) Object.assign(task,{state:'running',started:true});
     if (refinement) {
       job={...plan,planned:plan.rounds,quality,grouping,task,start:task.start,
         digest:task.digest,controller:new AbortController()};

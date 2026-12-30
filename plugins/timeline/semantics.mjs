@@ -6,7 +6,7 @@ export const kinds = ['修复','开发','排查','选型','咨询','其他'];
 export const methodGuide = '标题写清问题或目标。action 写最终采用的机制与关键步骤，交代针对哪个障碍、如何解决。自检：去掉完成、发版和测试信息，读者还能复述方法吗？“已修复重复提交并发版”只能说明进展，不能推出“用请求 ID 去重”。只有确实这样做了，才写“按请求 ID 去重，重复请求直接返回原结果”。缺乏依据时留空。';
 export const semanticFields = {
   topic:{type:'string',maxLength:20,description:'可选。概括可复用的上位目标，允许不同于标题的措辞。不同问题服务于同一目标时统一用词。'},
-  kind:{type:'string',enum:kinds,description:'按问题性质选择。只解释原理或概念用咨询。'},
+  kind:{type:'string',enum:kinds,description:'按本轮实际工作选择。汇总历史变更或解释概念用咨询，评估效果与局限用排查。'},
   cause:{type:'string',maxLength:120,description:'可选。仅写已经证实的直接原因，不猜测或复述现象。'},
   rationale:{type:'string',maxLength:110,description:'仅写已采用方案的明确选择依据，摘取回答中说明取舍的短语。没有明确理由时留空，不从验证结果推测。'},
   evolution:{type:'string',maxLength:150,description:'仅在对话明确说明取舍时，简述放弃的方案及理由，区分评估后未采纳和实施后撤回。不要把建议写成尝试，也不要从先后顺序猜测原因。'},
@@ -119,7 +119,11 @@ function blocking(text,goal,explicit) {
 // acceptance check can be recovered from the outcome even if the model omitted it.
 export function resolveStatus(note,{question='',answer='',evidence='',stored=false}={}) {
   if (['进行中','已中断'].includes(note.state)) return note;
-  const n={...note}, consultation=n.kind==='咨询' && !n.action && !n.attempt && !!n.outcome;
+  const n={...note};
+  const answered=!n.action && !n.attempt && !!n.outcome &&
+    !/无法(?:读取|访问|获取|查询|完成|分析)|无权访问|缺少权限|未能(?:读取|获取|查询|完成|分析)/.test(n.outcome);
+  const consultation=answered && (n.kind==='咨询' || n.kind==='排查' && informationKind(question) ||
+    n.kind==='其他' && n.state==='已处理' && !n.remaining && !unresolved(n.outcome) && !reporting(n.outcome));
   const issues=[],limits=segments(n.caveat);
   const advice=n.state==='仅建议';
   const remaining=segments(n.remaining).flatMap(s=>s.split(/(?<=未(?:公开|正式)?发布(?:新版本?|正式版)?|未发版)[，,]/u));
@@ -160,11 +164,32 @@ export const causeLine = /^(?:经(?:排查|确认)[，, ]*)?(?:(?:确认|定位�
 export const measurements = /\d\s*(?:%|毫秒|秒|分钟|小时|个|条|次|项|[kmgt]b|ms\b)/i;
 export const finding = /^(?:结论|结果|验证|最终|目前|现在|实测|本次)|未发现|没有发现|未见|已解决|恢复正常|无异常|失败|未复现|仍然|无法|不能|不支持|\b(?:result|passed|fixed)\b/i;
 
+// Classify the user's goal before looking at verbs in the reported history.
+// A mixed request ("summarize, then fix") still needs implementation evidence.
+export function informationKind(request='') {
+  const q=request.replace(/[*#\x60]/g,'').trim();
+  if (!q || /(?:^|[，,。！？；;\n]|并且|并|然后|同时|顺便|再|接着)(?:请|帮我|把|将|直接|继续|开始|一起|进行|立即|先|也|再|去|给我|务必|需要|一下|\s)*(?:修复|修好|改为|修改|实现|开发|新增|添加|调整|优化|重构|提交|发布|部署|安装|合并(?!汇总|总结))/.test(q)) return;
+  if (/效果(?:说明|如何|怎样|怎么样|分析|评估|与局限|和局限)|(?:分析|说明|评估|解释|看看|说说).{0,60}(?:效果|局限|影响|收益|限制)|(?:调研分析|分析调研|复盘|评估一下)|^(?:请|帮我)?(?:评估|调研)|\b(?:assess|evaluate)\b/i.test(q)) return '排查';
+  if (/(?:汇总|总结)(?!功能|按钮|模块|界面)|做了什[么麼]|做了哪些|改了什[么麼]|改了哪些|进展梳理|梳理.{0,48}(?:进展|改动|历史|变更)|(?:最近|过去|已合并).{0,24}(?:pr|合并请求).{0,14}(?:内容|变化|有哪些)|\b(?:summari[sz]e|recap|what changed)\b/i.test(q)) return '咨询';
+}
+
+// A report can describe code changes without having made them. Apply the
+// same rule to new model output and to projections of old saved notes.
+export function reportNote(note,questions) {
+  if (!questions.length || !questions.every(q=>informationKind(q)) ||
+      ['已中断','进行中','仅建议'].includes(note.state)) return note;
+  const kind=informationKind(questions.at(-1));
+  return {...note,kind,action:'',rationale:'',evolution:'',attempt:''};
+}
+
 export function classify(request, action = '') {
+  const report=informationKind(request);
+  if (report) return report;
+  if (action && /失败|出错|异常/.test(request) && execution.test(action)) return '修复';
   if (/修复|解决|修好|报错|乱码|失效|错位|跳回|崩溃|闪退|故障|\b(?:fix|bug)\b/i.test(request)) return '修复';
   if (/选型|选哪个|选哪种|选用|该选|如何选|哪个更/.test(request)) return '选型';
   if (/排查|检查|检测|诊断|监测|定位|追溯|测一次|调查|健康状况/.test(request) || /^(?:已)?(?:对比|监测|读取|抓取|测量)/.test(action)) return '排查';
-  if (/实现|新增|增加|设计|开发|重构|添加|优化|调整|升级|部署|安装/.test(request)) return '开发';
+  if (/实现|新增|增加|设计|开发|重构|添加|优化|调整|升级|部署|安装|合并.{0,18}(?:PR|拉取请求)/i.test(request)) return '开发';
   if (!action && /为什么|是否支持|有何作用|有什么用|怎么理解|是什[么麼]|区别|原理|含义|解释|如何理解|what is|why\b/i.test(request)) return '咨询';
   return '其他';
 }
@@ -175,9 +200,20 @@ const execution = /已(?:经)?(?:在.{0,42}?(?:时|前|后|中|内)|采用|使�
 const delivery = /^(?:目前|现已|已(?:经)?|也已|同时|本次|现在|刚刚|成功|并|我|我们|插件|版本|代码|项目|\s)*(?:完成|更新|升级|安装|发布|部署|上线|打包|提交|编译|重启|运行|执行测试|通过|修复|实现|优化|处理|解决|修改了?代码|保存了?文件|修正了?问题)|^\b(?:updated|released|published|deployed|fixed|completed|ran tests)\b/i;
 const version = /(?:已|刚|刚刚)?(?:更新|升级|发布|安装|部署|构建|迭代|打包)(?:了|至|到|为)?.{0,24}\bv?\d+\.\d+|版本号|已发版|已上线/i;
 
+// Ignore table syntax before sentence splitting, including rows from a
+// bounded excerpt missing its leading pipe. Preserve inline shell pipelines.
+export const tableRow=line=>line.includes('|') && line.replace(/\x60[^\x60\n]*\x60|\\\||\|\|/g,'').includes('|');
+export const prose=text=>text.includes('|') ? text.split('\n').map(line=>{
+  if (!tableRow(line)) return line;
+  // A clipped transcript may run two lines together. Keep only complete
+  // prose sentences preceding the first cell, never the dangling fragment.
+  return line.slice(0,line.indexOf('|')).match(/^.*[。！？]/u)?.[0] || '';
+}).join('\n').trim() : text;
+
 // Score specificity within one attempt. A test count or a release can still
 // be a result, but neither supplies a reproducible method by itself.
-export function methodScore(s, explicit = false) {
+export function methodScore(s, explicit = false, informational = false) {
+  if (!s || tableRow(s) || (informational && !execution.test(s))) return 0;
   // A quoted punctuation-only control is not an interrogative sentence.
   s=s?.replace(/[「“][？?][」”]/g,'问号');
   if (!s || conjecture(s) || failed.test(s) || causeLine.test(s)) return 0;

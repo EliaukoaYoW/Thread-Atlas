@@ -22,6 +22,7 @@ const instructions = refining=>[
   !refining && '同一主题可以有多个问题。按本轮目标标记 relation。新问题 new，延续 continue，采纳并实施 adopt，修改 revise，复测 verify，明确回到目录内旧问题 revisit。仅最后一种填目录的 issueId，否则为 0。confidence 是关联把握 high、medium 或 low。主题相同不能作为合并问题的证据。',
   !refining && '“这个设计不错，实现吧”要从 prior 或本批上一轮恢复实际目标，标题写具体对象及目的。明确采纳、实施、复测同一目标且可关联时 continues=true。讨论转向新目标、仅同属一款产品或未能确定指代时分开。',
   'action 用一两句日常语言解释实际采用的机制和它解决的障碍。写“按订单号识别重试，同一订单只扣款一次”，不要写“功能已修复，测试通过”。例子不能作为事实。选择依据单独填入 rationale。已放弃的方案不放在 action 中。咨询、仅建议及无法确认实际方法时留空。',
+  '按这次实际做的工作分类。汇总最近合并的 PR、解释做了什么或梳理进展用咨询。只分析效果、局限或复盘用排查。历史变更、他人的实现不是本轮执行的动作，action 留空，关键事实与限制写入 outcome，已回答用已答复。不要复制表格行或竖线，提炼完整句子。真正执行诊断时才写核验方法，实际改代码或配置才写修复或开发。选型写选择和理由。',
   '先找本轮明确的取舍。rationale 写为什么采取 action，从同句或相邻因果句中摘取关键短语，保留否定、范围和数字，最多60字。用户给出的目的也必须由回答证实采用对应方法。不得把旧方案原来的目的、事后性能提升或猜测当作选择理由。',
   'evolution 写明确被替换或放弃的旧做法和原因。例：先试缓存，新内容搜不到，已撤掉缓存，改为联合索引。演进写“缓存导致新内容搜不到，已撤掉。”评估后未采用不能写成实施后撤回。用户指出负担、回答确认撤掉对应功能也是取舍。changeEvidence 从本轮回答或提问摘取支持该理由的连续原文，最多90字。没有明说原因就让 rationale 留空。即使没有原因，回答明确恢复旧布局、移除入口、不再执行某操作，也要用原文短句写入 evolution 和 changeEvidence，不能虚构撤销原因。仅建议或举例不算变更。',
   'outcome 优先写用户现在能做什么、实际行为改变和验证范围。保留与目标直接相关的关键数字和限制。除非问题关注版本、测试数量或对齐精度，省去版本号、CI 测试条数、像素偏移等流水账。各句以标点断开。咨询直接回答，提议标明尚未实施。',
@@ -49,7 +50,22 @@ const outputSchema = object({notes:{type:'array',items:object({
   state:{type:'string',enum:states.filter(s=>s!=='进行中' && s!=='已中断')},evidence:string
 })}});
 
-const failure=()=>Error('未取得可用的隔离摘要。');
+// Classify only transport errors. Never forward raw provider text or excerpts.
+class WorkerFailure extends Error {}
+export function failureMessage(error) {
+  if (error instanceof WorkerFailure) return error.message;
+  const info=error?.codexErrorInfo;
+  const detail=[error?.code,error?.name,error?.message,typeof info==='object' ? JSON.stringify(info) : info].join(' ');
+  if (/usage.?limit|rate.?limit|too.?many.?requests|quota|额度|限流|\b429\b/i.test(detail))
+    return '模型额度或请求频率受限，请稍后重试。';
+  if (/unauthori[sz]ed|authenticat|login|sign.?in|登录|认证|\b401\b/i.test(detail))
+    return '后台模型认证失败，请检查 Codex 登录状态。';
+  if (/timed?[\s_-]?out|超时/i.test(detail)) return '后台模型请求超时，请稍后重试。';
+  if (/offline|network|connect|fetch failed|ECONN|ENOTFOUND|EAI_AGAIN|网络/i.test(detail))
+    return '网络连接失败，请检查网络后重试。';
+  return '后台模型服务暂不可用，请稍后重试。';
+}
+const failure=error=>new WorkerFailure(failureMessage(error));
 
 // The parent never reads auth files. Only the built-in ChatGPT provider is
 // allowed. Do not pass on the MCP environment, thread IDs or project cwd.
@@ -91,7 +107,7 @@ export async function session(proc,rows,signal,quality=defaults.quality,retry=fa
     const {value,done}=await lines.next();
     if (done) throw failure();
     const msg=JSON.parse(value);
-    if (msg.error || (msg.method && msg.id!=null)) throw failure();
+    if (msg.error || (msg.method && msg.id!=null)) throw failure(msg.error);
     return msg;
   }
   async function request(method,params) {
@@ -104,7 +120,7 @@ export async function session(proc,rows,signal,quality=defaults.quality,retry=fa
   await request('initialize',{clientInfo:{name:'timeline_review',version:'1.0.0'},capabilities:{experimentalApi:true}});
   send('initialized',{});
   const {account}=await request('account/read',{refreshToken:false});
-  if (account?.type!=='chatgpt') throw failure();
+  if (account?.type!=='chatgpt') throw failure({code:'login'});
   const {config}=await request('config/read',{});
   if (config.openai_base_url || config.model_providers?.openai?.base_url ||
       (config.model_provider && config.model_provider!=='openai')) throw failure();
@@ -116,15 +132,21 @@ export async function session(proc,rows,signal,quality=defaults.quality,retry=fa
   const threadId=r.thread.id;
   const {turn}=await request('turn/start',{threadId,effort,environments:[],outputSchema:directory ? directorySchema : outputSchema,
     input:[{type:'text',text:JSON.stringify(Array.isArray(rows) ? {rows} : rows)}]});
-  let text='';
+  let text='',turnError;
   for (;;) {
     const {method,params:p}=await next();
     if (p?.threadId!==threadId) continue;
+    if (method==='error' && p.turnId===turn.id && !p.willRetry) turnError=p.error;
     if (method==='item/completed' && p.turnId===turn.id && p.item.type==='agentMessage' &&
         (!p.item.phase || p.item.phase==='final_answer')) text=p.item.text;
     if (method==='turn/completed' && p.turn.id===turn.id) {
-      if (p.turn.status!=='completed' || !text || text.length>16000) throw failure();
-      return JSON.parse(text).notes;
+      if (p.turn.status!=='completed' || !text) throw failure(p.turn.error || turnError);
+      // A completed generation with unusable content is a local rejection.
+      if (typeof text!=='string' || text.length>16000) return [];
+      try {
+        const notes=JSON.parse(text)?.notes;
+        return Array.isArray(notes) ? notes : [];
+      } catch { return []; }
     }
   }
 }

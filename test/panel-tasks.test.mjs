@@ -247,3 +247,117 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
   assert.ok(!JSON.stringify(sent).includes(id));
   await call({watch,release:true});
 });
+
+test('rejected model notes back off only their own keys, even after repeated complete rejection',async t=>{
+  const id='rejected';
+  const q=await fixture(t,id,async rows=>rows.map(row=>({...result,round:row.round,evidence:'无法在原文匹配的证据'})));
+  const {reserve}=await import('../plugins/timeline/scheduler.mjs');
+  const dir=join(root,id),index=coverage(searchTurns,empty);
+  for (let i=0;i<4;i++) {
+    const extra={id:'rejected-'+i};
+    await q.pulse(extra,i?90000:0);
+    assert.equal(await q.pulse(extra,16000),'running');
+    await tick();
+    assert.equal(await q.pulse(extra),'fallback');
+  }
+  const rows=JSON.parse(await readFile(join(dir,'review-budget.json'),'utf8'));
+  assert.equal(rows.length,4);
+  assert.ok(rows.every(row=>!('outage' in row) && row.failed.length>0));
+  const next=rows.at(-1).finished+91000;
+  const same=await reserve(dir,next,'rejected-3',searchTurns,index);
+  assert.ok(same.limited && !same.rounds.length);
+  assert.ok((await reserve(dir,next,'fresh',searchTurns,index)).rounds.length);
+});
+
+test('manual fill and refine can probe during a two-hour outage and per-key delay, then expose safe terminal errors',async t=>{
+  const {jobKeys}=await import('../plugins/timeline/review.mjs');
+  const {fingerprint}=await import('../plugins/timeline/turn-data.mjs');
+  const {reserve}=await import('../plugins/timeline/scheduler.mjs');
+  for (const [intent,problem,hint] of [[fill,'network offline',/网络/],[refine,'usageLimitExceeded 429',/额度/],
+    [fill,'401 unauthorized',/登录/],[refine,'TimeoutError',/超时/],[fill,'process stopped',/服务/]]) {
+    const id='probe-'+problem.split(' ')[0],dir=join(root,id),log=join(dir,'review-budget.json');
+    let calls=0;
+    const q=await fixture(t,id,async()=>{calls++;throw Error(problem+' PRIVATE_PROVIDER_TEXT');});
+    const index=coverage(searchTurns,empty);
+    const keys=[...jobKeys(id,searchTurns,index.missing),
+      fingerprint(['refine',id,refinementPlan(searchTurns,index,1,'standard').digest])];
+    await writeFile(log,JSON.stringify(Array.from({length:6},(_,i)=>({
+      at:now-(6-i)*90000,finished:now-(6-i)*90000+1000,outage:true,
+      failed:keys.map(key=>({key,count:4}))
+    }))));
+    assert.ok((await reserve(dir,now,id,searchTurns,index)).next>now+7000000);
+    q.request(intent);
+    assert.equal(await q.pulse(),'running');
+    await tick();
+    assert.equal(await q.pulse(),'fallback');
+    const status=q.status(intent.action);
+    assert.equal(status.state,'failed');
+    assert.match(status.message,hint);
+    assert.doesNotMatch(status.message,/PRIVATE_PROVIDER_TEXT/);
+    assert.equal(status.wait,undefined);
+    assert.equal(JSON.parse(await readFile(log,'utf8')).at(-1).outage,true);
+    q.request({...intent,key:'e'.repeat(24)});
+    assert.equal(await q.pulse(),'limited');
+    assert.equal(q.status(intent.action).wait,1000);
+    assert.equal(calls,1);
+    assert.equal(await q.pulse(),'running');
+    await tick();
+    assert.equal(calls,2);
+  }
+});
+
+test('a successful manual probe ends the outage and keeps automatic spacing',async t=>{
+  const id='recovery',dir=join(root,id),log=join(dir,'review-budget.json');
+  const {reserve}=await import('../plugins/timeline/scheduler.mjs');
+  const q=await fixture(t,id,async()=>[result]);
+  await writeFile(log,JSON.stringify([3,2,1].map(i=>({at:now-i*90000,finished:now-i*90000+1000,outage:true}))));
+  q.request(refine);
+  assert.equal(await q.pulse(),'running');
+  await tick();
+  assert.equal(await q.pulse(),'saved');
+  assert.equal(q.status().state,'saved');
+  const index=coverage(searchTurns,empty);
+  assert.equal((await reserve(dir,now+3000,'another',searchTurns,index)).next,now+91000);
+  assert.ok((await reserve(dir,now+92000,'another',searchTurns,index)).rounds.length);
+});
+
+test('worker distinguishes completed invalid content from an actual provider error',async t=>{
+  const {session}=await import('../plugins/timeline/review-worker.mjs');
+  const {EventEmitter}=await import('node:events');
+  const {PassThrough}=await import('node:stream');
+  for (const mode of ['invalid','limit']) {
+    const id='protocol-'+mode;
+    const q=await fixture(t,id,async (rows,signal)=>{
+      const proc=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough()});
+      const send=msg=>proc.stdout.write(JSON.stringify(msg)+'\n');
+      proc.stdin.on('data',buf=>{
+        const {id,method,params}=JSON.parse(buf);
+        if (!id) return;
+        const result=({
+          'account/read':{account:{type:'chatgpt'}},
+          'config/read':{config:{}},
+          'thread/start':{modelProvider:'openai',isolatedDynamicTools:true,thread:{id:'temp',ephemeral:true,
+            environments:[]},instructionSources:[],sandbox:{type:'readOnly'}},
+          'turn/start':{turn:{id:'one'}}
+        })[method] || {};
+        send({id,result});
+        if (method!=='turn/start') return;
+        const ref={threadId:'temp',turnId:'one'};
+        if (mode==='limit') send({method:'error',params:{...ref,error:{codexErrorInfo:'usageLimitExceeded',message:'PRIVATE'}}});
+        else send({method:'item/completed',params:{...ref,item:{type:'agentMessage',text:'invalid json'}}});
+        send({method:'turn/completed',params:{...ref,turn:{id:'one',status:mode==='limit'?'failed':'completed'}}});
+      });
+      try {return await session(proc,rows,signal);}
+      finally {proc.stdout.end();proc.stdin.end();}
+    });
+    q.request(fill);
+    assert.equal(await q.pulse(),'running');
+    await tick();
+    assert.equal(await q.pulse(),'fallback');
+    const [row]=JSON.parse(await readFile(join(root,id,'review-budget.json'),'utf8'));
+    assert.equal(row.outage,mode==='limit'?true:undefined);
+    assert.equal(q.status('fill').state,'failed');
+    assert.match(q.status('fill').message,mode==='limit'?/额度/:/核验/);
+    assert.doesNotMatch(JSON.stringify(q.status('fill')),/PRIVATE/);
+  }
+});

@@ -1,3 +1,4 @@
+import { informationKind } from './semantics.mjs';
 import { adoption } from './continuity.mjs';
 import { intent } from './focus.mjs';
 import { imageOnly, readable } from './turn-data.mjs';
@@ -223,6 +224,14 @@ export function inspectionTitle(input) {
 
 export function headline(group) {
   if (group.length===1 && imageOnly(group[0])) return imageHeadline(group[0]);
+  if (group.length===1 && informationKind(group[0].question)) {
+    const request=readable(group[0].question).trim();
+    const batch=request.match(/(\d+)\s*(?:个|条|份)?(?:已?合并的?)?\s*(?:PRs?\b|合并请求)/i);
+    const effect=request.match(/(PR\s*#?\s*)?(\d+)\s*的?效果/i);
+    const label=batch ? batch[1]+' 个 PR 的变更要点' :
+      effect ? (effect[1] ? 'PR #':'')+effect[2]+' 的效果分析' : '';
+    if (label && !titleIssue(label,group)) return label;
+  }
   const inspection=group.length===1 && inspectionTitle(group[0].question);
   if (inspection && !titleIssue(inspection,group)) return inspection;
   const requests = group.map((t,i)=>intent(imageOnly(t) || (i && adoption(t.question)) ? '' : t.question));

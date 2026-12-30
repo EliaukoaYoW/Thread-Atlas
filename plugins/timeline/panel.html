@@ -702,10 +702,17 @@ const token=()=>Array.from(crypto.getRandomValues(new Uint8Array(12)),n=>n.toStr
 const tasks=new Map();
 const pendingTask=t=>t && !['saved','failed','cancelled'].includes(t.state);
 const hasTasks=()=>[...tasks.values()].some(pendingTask);
+function countdown(ms) {
+  if (ms<=0) return '即将继续…';
+  const minutes=Math.ceil(ms/60000), hours=Math.floor(minutes/60);
+  const duration=ms<=120000 ? Math.ceil(ms/1000)+' 秒' :
+    [hours && hours+' 小时',minutes%60 && minutes%60+' 分钟'].filter(Boolean).join(' ');
+  return '约 '+duration+'后继续';
+}
 function taskLabel(t) {
   if (t.state==='waiting') return '等待对话空闲';
   if (t.state==='queued') return '已排队';
-  if (t.state==='limited') return '约 '+seconds(Math.ceil(t.wait/1000))+'后继续';
+  if (t.state==='limited') return countdown(t.until-Date.now());
   if (t.state==='cancelling') return '正在取消…';
   return t.action==='refine'?'正在重新提炼…':'正在补齐…';
 }
@@ -736,9 +743,33 @@ function refine(box,note) {
   box.append(button,message);
   drawRefine(button);
 }
+// One display clock for both controls. Only the normal heartbeat can run work.
+let taskClock;
+function syncTaskClock() {
+  clearTimeout(taskClock);
+  if (document.hidden || suspended || signal.aborted) return;
+  let delay=Infinity;
+  const now=Date.now();
+  for (const t of tasks.values()) {
+    if (t.state!=='limited') continue;
+    const left=t.until-now;
+    if (left>0) delay=Math.min(delay,left<=120000 ? left%1000 || 1000 : Math.min(15000,left-120000));
+  }
+  if (Number.isFinite(delay)) taskClock=setTimeout(()=>{
+    if (document.hidden || suspended || signal.aborted) return;
+    const fill=tasks.get('fill'), refine=tasks.get('refine');
+    if (fill?.state==='limited') fillStatus.textContent=taskLabel(fill);
+    if (refine?.state==='limited') {
+      const label=list.querySelector('.refine[data-refine-start="'+refine.start+'"] span');
+      if (label) label.textContent=taskLabel(refine)+'  取消';
+    }
+    syncTaskClock();
+  },delay);
+}
 function paintTasks() {
   list.querySelectorAll('.refine').forEach(drawRefine);
   if (snapshot) updateHint();
+  syncTaskClock();
 }
 function acceptTasks(receipts) {
   if (!Array.isArray(receipts)) return;
@@ -746,7 +777,8 @@ function acceptTasks(receipts) {
     if (!pendingTask(old) || old.sending) continue;
     const receipt=receipts.find(t=>t.action===action && t.key===old.key);
     if (!receipt) { tasks.delete(action); continue; }
-    tasks.set(action,receipt);
+    tasks.set(action,receipt.state==='limited' ?
+      {...receipt,until:Date.now()+Math.max(0,receipt.wait || 0)} : receipt);
     if (receipt.state==='saved' || receipt.state==='cancelled') {
       if (receipt.state==='cancelled') tasks.delete(action);
       else {
@@ -837,7 +869,7 @@ function drawSettings(values) {
     }],
     ['frequency','调度频率',Object.fromEntries(Object.entries({relaxed:'低频',normal:'常规',frequent:'高频'}).map(([key,name])=>{
       const rate=options.schedules[key];
-      return [key,[name,'空闲 '+seconds(rate.idle)+' 后开始，每批至少间隔 '+seconds(rate.spacing)+'。'+
+      return [key,[name,'空闲 '+seconds(rate.idle)+'后开始，每批至少间隔 '+seconds(rate.spacing)+'。'+
         '近 1 小时满 '+rate.hour+' 批或 24 小时满 '+rate.day+' 批后，间隔分别延长到 '+seconds(rate.hourSpacing)+' 或 '+seconds(rate.daySpacing)+'。']];
     }))]
   ];
@@ -1625,14 +1657,16 @@ function presentation(note) {
   return {action,outcome,details:details.join(' '),brief};
 }
 function fields({kind,state,cause,action,rationale,attempt,evolution,outcome,remaining,caveat}) {
+  const report=kind==='咨询' || kind==='其他';
   const decision=(evolution || rationale) && action && !['仅建议','已中断','进行中','待跟进'].includes(state);
   return [
-    ['原因',cause],
-    [decision ? '最终方案' : kind==='排查' ? '方法' : kind==='选型' ? '选择' : '方案',action],
-    ['选择理由',rationale],
-    ['方案演进',evolution],
+    [kind==='选型' || report ? '背景' : '原因',cause],
+    [kind==='排查' ? '方法' : kind==='选型' ? '选择' : report ? '要点' : decision ? '最终方案' : '方案',action],
+    [kind==='选型' ? '理由' : '选择理由',rationale],
+    [kind==='选型' ? '取舍' : '方案演进',evolution],
     ['尝试',!action && attempt],
-    [state==='仅建议' ? '建议' : kind==='咨询' ? '回答' : evolution || rationale ? '结果' : '结论',outcome],
+    [state==='仅建议' ? '建议' : report && state==='已答复' ? '回答' :
+      decision && kind!=='选型' && kind!=='排查' ? '结果' : '结论',outcome],
     ['说明',caveat],['未决',remaining]
   ].filter(([,text])=>text);
 }
@@ -2823,6 +2857,7 @@ function receive(event) {
   }
 }
 signal.addEventListener('abort',()=>{
+  clearTimeout(taskClock);
   stopJump();
   ++generation;
   clearPoll();
