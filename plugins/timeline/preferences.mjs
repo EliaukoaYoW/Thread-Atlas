@@ -3,6 +3,7 @@ import { data, loadData, writeData } from './automatic.mjs';
 
 // Restoring preferences must never change the background-model switch.
 export const defaults=Object.freeze({quality:'balanced',grouping:'standard',frequency:'normal'});
+export const reviewBatchSize=5;
 export const qualityLevels={
   light:{question:320,answer:960,effort:'low',guide:'优先保留决定、实际采用的办法和最后结果，精简次要细节。'},
   balanced:{question:480,answer:1600,effort:'low',guide:'结合原因、有效方案和验证范围，概括关键取舍。'},
@@ -10,9 +11,9 @@ export const qualityLevels={
 };
 // Durations in seconds. The two thresholds slow starts across all panels.
 export const schedules={
-  relaxed:{idle:60,spacing:300,hour:4,day:12,hourSpacing:900,daySpacing:1800},
-  normal:{idle:15,spacing:90,hour:8,day:36,hourSpacing:480,daySpacing:900},
-  frequent:{idle:8,spacing:75,hour:16,day:72,hourSpacing:300,daySpacing:600}
+  relaxed:{idle:45,spacing:180,hour:4,day:12,hourSpacing:600,daySpacing:1200,recent:300},
+  normal:{idle:10,spacing:60,hour:8,day:36,hourSpacing:300,daySpacing:600,recent:180},
+  frequent:{idle:5,spacing:45,hour:16,day:72,hourSpacing:180,daySpacing:300,recent:90}
 };
 const options={quality:Object.keys(qualityLevels),grouping:['strict','standard','broad'],frequency:Object.keys(schedules)};
 export const preferenceSchema={type:'object',required:Object.keys(options),additionalProperties:false,

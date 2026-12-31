@@ -211,6 +211,7 @@
   .history .roundLink:is(:hover,:focus-visible,.target){background:light-dark(var(--paper),color-mix(in srgb,var(--ink) 8%,transparent))}
   .history .roundLink .clock{display:none}
   .history .change{color:var(--sub);font-weight:400;overflow-wrap:anywhere}
+  .history .localSource{font-size:11px;background:var(--wash);border-radius:5px;padding:1px 4px;margin-right:5px;white-space:nowrap}
   .history .roundGroup{min-width:0}
   .history .roundGroup+.roundGroup{border-top:1px solid var(--line);margin-top:5px}
   .roundGroup .roundLink{width:100%;grid-template-columns:max-content 1fr auto;gap:4px 7px}
@@ -732,7 +733,8 @@ function countdown(ms) {
 function taskLabel(t) {
   if (t.state==='waiting') return '等待对话空闲';
   if (t.state==='queued') return '已排队';
-  if (t.state==='limited') return countdown(t.until-Date.now());
+  if (t.state==='limited' && t.reason==='active') return '等待上一批完成';
+  if (t.state==='limited') return (t.reason==='rate'?'服务限流，':'')+countdown(t.until-Date.now());
   if (t.state==='cancelling') return '正在取消…';
   return t.action==='refine'?'正在重新提炼…':'正在补齐…';
 }
@@ -894,8 +896,11 @@ function drawSettings(values) {
     }],
     ['frequency','调度频率',Object.fromEntries(Object.entries({relaxed:'低频',normal:'常规',frequent:'高频'}).map(([key,name])=>{
       const rate=options.schedules[key];
-      return [key,[name,'空闲 '+seconds(rate.idle)+'后开始，每批至少间隔 '+seconds(rate.spacing)+'。'+
-        '近 1 小时满 '+rate.hour+' 批或 24 小时满 '+rate.day+' 批后，间隔分别延长到 '+seconds(rate.hourSpacing)+' 或 '+seconds(rate.daySpacing)+'。']];
+      return [key,[name,'自动整理和手动补齐都先处理较早的轮次，每批最多 '+options.reviewBatchSize+' 轮。'+
+        '自动整理在空闲 '+seconds(rate.idle)+'后开始，批次间隔至少 '+seconds(rate.spacing)+'。'+
+        '近期普通问答最多暂缓 '+seconds(rate.recent)+'，有后续完整回答可提前。'+
+        '近 1 小时满 '+rate.hour+' 批或 24 小时满 '+rate.day+' 批后，自动间隔分别延长到 '+seconds(rate.hourSpacing)+' 或 '+seconds(rate.daySpacing)+'。'+
+        '手动提炼首批防连点 3 秒，连续补齐至少间隔 15 秒。服务限流时按提示等待。']];
     }))]
   ];
   controlsBox.replaceChildren();
@@ -1853,10 +1858,15 @@ function expand(node,note,reveal) {
     item.append(el('span','roundNumber',label),
       el('span','clock',stamp(link.time).split(' ').at(-1)),
       roundIcon());
-    if (note.history) {
-      const change=note.history[link.round];
-      if (change || !byRound.size) item.querySelector('.out').before(el('span','change match',change || stamp(link.time)));
-      if (change) item.setAttribute('aria-label',roundAction(label)+'，'+change);
+    if (detailed) {
+      const change=note.history?.[link.round];
+      const source=note.localHistorySource?.[link.round];
+      const tag=source==='question'?'原提问':source==='answer'?'本地摘录':'';
+      const body=change ? el('span','change match',change) :
+        el('span','',byRound.has(link.round)?'本轮记录':link.pending?'回答进行中':'暂无可展示的安全摘录');
+      if (tag) body.prepend(el('span','localSource',tag));
+      item.querySelector('.out').before(body);
+      item.setAttribute('aria-label',roundAction(label)+'，'+body.textContent);
     }
     item.disabled = Boolean(link.pending);
     item.onclick = e=>jumpToRound(link,item,()=>box,null,e);

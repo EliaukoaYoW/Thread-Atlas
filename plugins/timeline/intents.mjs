@@ -16,6 +16,25 @@ function caption(raw) {
     .replace(/^\s*[-*+#]+\s+|[*\x60]/g,'').replace(/\s+/g,' ').trim();
 }
 
+// Only expose prose, never arbitrary cells, command output or stack frames.
+// Sanitize before collapsing lines so a partial code block cannot become prose.
+export function historyProse(raw) {
+  if (!raw || protectedText(raw)) return '';
+  // Compacted previews can resume halfway through a code block.
+  const text=readable(raw.split('\n…\n',1)[0]).replace(/(\x60{3,}|~{3,})[\s\S]*?(?:\1|$)/g,'\n');
+  if (protectedText(text)) return '';
+  const result=[];
+  for (const line of text.split('\n')) {
+    const s=line.trim();
+    if (!s || tableRow(s) || /^(?: {4}|\t)/.test(line) ||
+        /^(?:>|:codex-|<|[#]{1,6}\s|[$%]\s|[{}\[\]]|(?:\w+\.)*\w+\([^)]*\);?$|(?:at|Traceback|File|import|export|const|let|function|class|def|return|SELECT)\s|\d{4}-\d\d-\d\d[T ]|\d\d:\d\d:\d\d|(?:DEBUG|TRACE|INFO|WARN(?:ING)?|ERROR|FATAL|Exception)\b)/i.test(s) ||
+        /(?:\w+\s*=\s*['"]|(?:\w+\.)+\w+\(|\w+Error:|:\/\/\S+@|(?:^|\s)(?:ssh|curl|sudo|npm|git|python3?|node)\s)/.test(s)) continue;
+    const clean=caption(s);
+    if (clean && !protectedText(clean) && !/^(?:\[路径\]|\[邮箱\]|[^\p{L}\p{N}]+)$/u.test(clean)) result.push(clean);
+  }
+  return result.join('\n');
+}
+
 const achieved=/(?:已(?:经)?(?:成功|全部|正式|实际|完整|重新|分别|同步|直接|先|热)?(?:(?:把|将|为|在|给|用|从|按)[^，。！？\n]{1,32}?)?(?:完成|修好|修复|修正|实现|新增|补齐|补好|添加|接入|生成|导出|创建|更新|安装|部署|上线|发布|交付|备份|保存|同步|提交|推送|合并|迁移|恢复|移除|删除|撤销|回滚|写入|整理好|改好|改为|改成|解决|落地)|(?:修好|做好|做完|写好|修复|完成|解决|实现|生成|创建|更新|提交|导出|增加|交付|发布|添加|移除|回滚)了|(?:部署|发布|导出|更新|提交|修复|备份|迁移|安装|上传|推送)成功|(?:回归|验收|测试|验证|复测|用例|检查)(?:全部|均|已)?通过|\b(?:implemented|deployed|fixed|published|created|exported|completed|merged|tests? passed)\b)/i;
 const uncertain=/我(?:们)?会|(?:仍|还)在|接下来|下一步|后续|还要|等到|还在|将继续|(?:如果|一旦|确认|完成|验证|测试|复测|验收).{0,10}后(?:再|会|将|更新)|既有|原有版本|(?:显示|出现).{0,20}(?:状态|字样|提示|已完成)|(?:通过|完成|成功)(?:后|时|才|再)|(?:有待|待|等)(?:验证|测试|完成)|(?:收到|选择|点击).{0,12}(?:后|再)|如果|假设|例如|比如|示例|举例|假如|也许|可能|建议|应该|准备|计划|将要|将会|需要|预计|打算|正在|待确认|尚未|未能|并未|还没|没有|无法|并非|误报|上次|之前|此前|看起来|似乎|请确认|声称|模拟|演示|失败|未通过|未完成|是否|能否|[?？]|\b(?:would|could|may|might|not|if|example|plan|failed|will)\b/i;
 const chatter=/^(?:我(?:已经|已)?|已经|已)?(?:完成|处理|修复|改好|做完|更新|搞定|测试通过)(?:了|本轮|任务|工作|这一步|修改|修复|问题|功能|代码|测试)*[。.！!]*$/;
@@ -44,14 +63,6 @@ export function appendReport(t,raw) {
   if (reports.length===before) return false;
   prompt.reports=reports;
   return true;
-}
-
-// Retain a completed earlier turn in the expanded history of a local
-// multi-turn issue. It is never used to upgrade the latest verdict.
-export function earlierReport(t) {
-  if (t.aborted || t.pending || t.index?.sensitive || protectedText(t.question)) return;
-  const row={trace:[{}]};
-  if (appendReport(row,t.answer)) return row.trace[0].reports.slice(0,2).join(' ');
 }
 
 export function traceStamp(t) {

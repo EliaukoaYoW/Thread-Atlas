@@ -18,7 +18,7 @@ import { readSemantics, semanticFields, methodGuide, stateGuide } from './semant
 import { titleGuide, titleIssue } from './title.mjs';
 import { createScheduler, enabled, settings } from './scheduler.mjs';
 import { createSleep } from './sleep.mjs';
-import { defaults, preferences, updatePreferences, preferenceSchema, schedules } from './preferences.mjs';
+import { defaults, preferences, updatePreferences, preferenceSchema, reviewBatchSize, schedules } from './preferences.mjs';
 import { createUpdates } from './updates.mjs';
 
 const manifest=JSON.parse(await readFile(new URL('./plugin.json',import.meta.url),'utf8'));
@@ -259,7 +259,7 @@ async function call({ name, arguments: args = {}, _meta },view) {
       if (!next) scheduler.stop();
       sleep.clear();
     }
-    return panel('已读取时间线设置。',{values,defaults,schedules,enabled:await enabled(),titleAccess:await titleAccess(id),release:updates.info,assistant:await navigationSettings()});
+    return panel('已读取时间线设置。',{values,defaults,schedules,reviewBatchSize,enabled:await enabled(),titleAccess:await titleAccess(id),release:updates.info,assistant:await navigationSettings()});
   }
   if (name === 'timeline_prepare') return panel('已处理定位准备请求。',{status:await locator.prepare()});
   const force = name === 'timeline_refresh' && args.force === true;
@@ -346,7 +346,7 @@ async function call({ name, arguments: args = {}, _meta },view) {
 }
 
 const navigationMode=async id=>searchOnly && (await canNavigate(id) ? 'navigator' : 'search');
-const viewRevision=(turns,source,prefs,navigation)=>fingerprint(['groups-v20',revisionOf(turns),turns.map(t=>t.index?.stamp ?? traceStamp(t)),source,prefs.grouping,
+const viewRevision=(turns,source,prefs,navigation)=>fingerprint(['groups-v21',revisionOf(turns),turns.map(t=>t.index?.stamp ?? traceStamp(t)),source,prefs.grouping,
   ...(navigation ? [navigation] : [])]);
 
 async function timeline(id,turns,args,{auto,compatible,slot,busy,force}) {

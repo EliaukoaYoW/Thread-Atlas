@@ -70,7 +70,7 @@ export class IsolationFailure extends WorkerFailure {
 export function failureMessage(error) {
   if (error instanceof WorkerFailure) return error.message;
   const info=error?.codexErrorInfo;
-  const detail=[error?.code,error?.name,error?.message,typeof info==='object' ? JSON.stringify(info) : info].join(' ');
+  const detail=[error?.code,error?.status,error?.statusCode,error?.name,error?.message,error?.data?.code,typeof info==='object' ? JSON.stringify(info) : info].join(' ');
   if (/usage.?limit|rate.?limit|too.?many.?requests|quota|额度|限流|\b429\b/i.test(detail))
     return '模型额度或请求频率受限，请稍后重试。';
   if (/unauthori[sz]ed|authenticat|login|sign.?in|登录|认证|\b401\b/i.test(detail))
@@ -80,12 +80,39 @@ export function failureMessage(error) {
     return '网络连接失败，请检查网络后重试。';
   return '后台模型服务暂不可用，请稍后重试。';
 }
-const failure=error=>new WorkerFailure(failureMessage(error));
+// Only parse transport metadata, never assistant content. Convert dates to
+// durations at receipt, before discarding the potentially sensitive error.
+export function retryDelay(error,now=Date.now()) {
+  if (error instanceof WorkerFailure) return error.delay || 0;
+  const values=[];
+  for (const info of [error,error?.data,error?.codexErrorInfo,error?.data?.error,error?.response]) {
+    if (!info) continue;
+    const ms=Number(info.retryAfterMs ?? info.retry_after_ms);
+    if (ms>0) values.push(ms);
+    const header=typeof info.headers?.get==='function' ? info.headers.get('retry-after') :
+      Object.entries(info.headers || {}).find(([k])=>k.toLowerCase()==='retry-after')?.[1];
+    const details=[info.message,info.additionalDetails].filter(s=>typeof s==='string')
+      .map(s=>s.match(/\bretry-after\s*[:=]\s*(\d+(?:\.\d+)?|[a-z]{3}, [^,\n]+? GMT)/i)?.[1]);
+    for (const v of [header,info.retryAfter,info.retry_after,info.retryAfterSeconds,info.retry_after_seconds,...details]) {
+      if (typeof v!=='number' && typeof v!=='string') continue;
+      const duration=Number.isFinite(+v) ? Number(v)*1000 : Date.parse(v)-now;
+      if (duration>0) values.push(duration);
+    }
+  }
+  const delay=Math.ceil(Math.max(0,...values));
+  if (Number.isSafeInteger(now+delay) && delay) return delay;
+  return /额度或请求频率受限/.test(failureMessage(error)) ? 60_000 : 0;
+}
+function failure(error) {
+  const result=new WorkerFailure(failureMessage(error));
+  result.delay=retryDelay(error);
+  return result;
+}
 
 // One deadline for all candidates. Only local startup and isolation failures
 // are retryable. Credentials, provider errors and model turns are never replayed.
 export async function reviewWithCodex(rows,signal,quality,retry,{
-  readHost=linuxHost,env=process.env,platform=process.platform,check,launch=spawn
+  readHost=linuxHost,env=process.env,platform=process.platform,check,launch=spawn,onSubmitted
 }={}) {
   signal=AbortSignal.any([signal,AbortSignal.timeout(60_000)]);
   signal.throwIfAborted();
@@ -104,7 +131,7 @@ export async function reviewWithCodex(rows,signal,quality,retry,{
       try {
         proc=launch(binary,workerArgs,{cwd,env:childEnv,
           stdio:['pipe','pipe','ignore'],killSignal:'SIGKILL',signal});
-        return await session(proc,rows,signal,quality,retry);
+        return await session(proc,rows,signal,quality,retry,onSubmitted);
       } catch (error) {
         signal.throwIfAborted();
         const reason=proc ? error : new CliStartFailure();
@@ -131,7 +158,7 @@ export async function reviewWithCodex(rows,signal,quality,retry,{
   }
 }
 
-export async function session(proc,rows,signal,quality=defaults.quality,retry=false) {
+export async function session(proc,rows,signal,quality=defaults.quality,retry=false,onSubmitted) {
   const refining=Array.isArray(rows?.turns);
   const directory=!Array.isArray(rows) && !refining;
   const multipart=Array.isArray(rows) && rows.some(row=>row.issues);
@@ -162,6 +189,7 @@ export async function session(proc,rows,signal,quality=defaults.quality,retry=fa
     // Even a failed write may have delivered the request to the CLI.
     if (method==='turn/start') turnSent=true;
     try { proc.stdin.write(line); } catch { throw disconnected(); }
+    if (method==='turn/start') onSubmitted?.();
   };
   let seq=0;
   async function next() {
@@ -204,7 +232,11 @@ export async function session(proc,rows,signal,quality=defaults.quality,retry=fa
     if (method==='item/completed' && p.turnId===turn.id && p.item.type==='agentMessage' &&
         (!p.item.phase || p.item.phase==='final_answer')) text=p.item.text;
     if (method==='turn/completed' && p.turn.id===turn.id) {
-      if (p.turn.status!=='completed' || !text) throw failure(p.turn.error || turnError);
+      if (p.turn.status!=='completed' || !text) {
+        const err=failure(p.turn.error || turnError);
+        err.delay=Math.max(err.delay,retryDelay(turnError));
+        throw err;
+      }
       // A completed generation with unusable content is a local rejection.
       if (typeof text!=='string' || text.length>16000) return [];
       try {

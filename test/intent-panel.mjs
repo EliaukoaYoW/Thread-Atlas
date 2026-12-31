@@ -141,7 +141,13 @@ try {
       await panel.locator('[data-start="153"]').waitFor();
       if (await summaries.first().getAttribute('aria-expanded')==='false') await summaries.first().click();
     }
+    await display({...grouped,localHistorySource:{153:'answer',154:'question'}},'local-history');
+    const labels=panel.locator('.roundLink .localSource');
+    await labels.first().waitFor();
+    assert.deepEqual(await labels.allTextContents(),['本地摘录','原提问']);
+    assert.equal(await panel.locator('html').evaluate(n=>n.scrollWidth<=n.clientWidth),true);
     await display(grouped,'merged-turns');
+    await labels.first().waitFor({state:'detached'});
     const detail=panel.locator('.source');
     const groups=detail.locator('.roundGroup');
     await groups.nth(1).waitFor();

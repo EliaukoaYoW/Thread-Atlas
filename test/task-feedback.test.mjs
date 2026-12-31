@@ -41,6 +41,18 @@ function clock() {
   return {...api,timers,document,label,advance,fillStatus,receive:(wait,state='limited')=>api.acceptTasks([{...intent,wait,state}])};
 }
 
+test('manual pacing, peer activity and actual provider limits have distinct feedback',()=>{
+  const c=clock();
+  c.receive(15000);
+  assert.equal(c.fillStatus.textContent,'约 15 秒后继续');
+  c.advance(1000);
+  assert.equal(c.fillStatus.textContent,'约 14 秒后继续');
+  for (const [reason,text] of [['active','等待上一批完成'],['rate','服务限流，约 5 分钟后继续']]) {
+    c.acceptTasks([{action:'fill',key:'f',state:'limited',reason,wait:300000}]);
+    assert.equal(c.fillStatus.textContent,text);
+  }
+});
+
 test('local countdown ticks without polling, uses one timer and stops at zero',()=>{
   const c=clock();
   c.receive(32000);

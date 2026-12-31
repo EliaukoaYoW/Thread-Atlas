@@ -131,13 +131,15 @@ test('answer is not settled until task_complete, even after a final_answer',()=>
   assert.doesNotMatch(JSON.stringify(log.turns),/completedAt|busy/);
 });
 
-test('signal density beats raw length and recent or trivial exchanges are deferred',()=>{
+test('selection follows round order and still defers recent or trivial exchanges',()=>{
   const turns=[...Array.from({length:9},()=>turn('介绍一下','重复'.repeat(470))),old,rerun,banal,old,old];
   const index=coverage(turns,empty);
   const choose=now=>selectRounds(turns,index,now);
-  assert.deepEqual(choose(when).rounds,[1,10,11]);
-  assert.equal(choose(when).next,when+600000);
-  assert.deepEqual(choose(when+600001).rounds,[1,10,13]); // oldest + two dense answers
+  assert.deepEqual(choose(when).rounds,[1,2,3,4,5]);
+  assert.equal(choose(when).next,when+180000);
+  index.missing=index.missing.slice(9);
+  assert.deepEqual(choose(when).rounds,[10,11,13]);
+  assert.deepEqual(choose(when+600001).rounds,[10,11,13,14]);
   assert.deepEqual(selectRounds([banal,banal],{missing:[1,2]},when+700000).rounds,[]);
 });
 
@@ -172,8 +174,8 @@ test('scheduler starts once after idle, commits on a later poll and preserves th
     return [first,second];
   });
   assert.equal(await pulse(),'waiting');
-  assert.equal(await pulse(12000),'waiting');
-  assert.equal(await pulse(12000),'running');
+  assert.equal(await pulse(9999),'waiting');
+  assert.equal(await pulse(1),'running');
   await tick();
   assert.equal(await pulse(12000),'saved');
   const source=await sources('saved');
@@ -226,23 +228,23 @@ test('shared reservations survive restarts, and cancellation is not a failed att
   const claim=(ms,id='one')=>reserve(dir,when+ms,id,[old,banal,banal],{missing:[1]});
   const pair=await Promise.all([claim(0),claim(0)]);
   assert.equal(pair.filter(p=>p.rounds?.length).length,1);
-  assert.equal((await claim(80000,'two')).limited,true);
+  assert.equal((await claim(59999,'two')).limited,true);
   for (let i=1;i<8;i++) {
     const next=await claim(90000*i);
     assert.deepEqual(next.rounds,[1]);
     assert.equal(next.retry,false);
   }
   const slow=await claim(90000*8);
-  assert.equal(slow.next,when+90000*7+480000);
+  assert.equal(slow.next,when+90000*7+300000);
   assert.deepEqual((await claim(slow.next-when)).rounds,[1]);
 });
 
-test('a 150-turn backlog keeps moving past both rolling thresholds under all three schedules',async()=>{
+test('a 250-turn backlog keeps moving past both rolling thresholds under all three schedules',async()=>{
   const {schedules}=await import('../plugins/timeline/preferences.mjs');
   for (const [frequency,rate] of Object.entries(schedules)) {
     const dir=join(root,'backlog-'+frequency);
     await mkdir(dir);
-    const turns=Array.from({length:150},(_,i)=>({...old,turnId:'old-'+i,completedAt:when-7200000}));
+    const turns=Array.from({length:250},(_,i)=>({...old,turnId:'old-'+i,completedAt:when-7200000}));
     let index=coverage(turns,empty),now=when,batches=0;
     while (index.missing.length) {
       const claim=()=>reserve(dir,now,'synthetic',turns,index,frequency);
@@ -255,8 +257,8 @@ test('a 150-turn backlog keeps moving past both rolling thresholds under all thr
         now=p.next;
         p=await claim();
       }
-      assert.equal(p.rounds.length,3);
-      assert.ok(p.rounds.includes(index.missing[0]));
+      assert.equal(p.rounds.length,5);
+      assert.deepEqual(p.rounds,index.missing.slice(0,5));
       index.missing=index.missing.filter(n=>!p.rounds.includes(n));
       batches++;
     }
@@ -323,13 +325,16 @@ test('outages slow other threads and cancelled reservations do not increase the 
 
 test('frequency controls idle time and quality controls both excerpts and the worker',async t=>{
   const large=turn('请求'.repeat(600),'导出失败。'.repeat(900));
-  const index=coverage([large],empty);
+  const turns=Array.from({length:5},()=>({...large}));
+  const index=coverage(turns,empty);
   for (const [quality,qLimit,aLimit] of [['light',320,960],['balanced',480,1600],['deep',800,2600]]) {
-    const [row]=reviewRows([large],index,[1],quality);
+    const [row]=reviewRows(turns,index,[1],quality);
+    const batch=reviewRows(turns,index,[1,2,3,4,5],quality);
+    assert.ok(batch.every(r=>r.question===row.question && r.answer===row.answer));
     assert.equal(row.question.length,qLimit);
     assert.ok(row.answer.length<=aLimit && row.answer.length>=aLimit/2);
   }
-  for (const [frequency,seconds] of [['relaxed',60],['normal',15],['frequent',8]]) {
+  for (const [frequency,seconds] of [['relaxed',45],['normal',10],['frequent',5]]) {
     let actual;
     const {pulse}=await setup(t,'freq-'+frequency,async(_rows,_signal,quality)=>{actual=quality;return [first,second];});
     const extra={preferences:{quality:'deep',frequency}};
@@ -375,7 +380,7 @@ test('one bad summary stays local without discarding other supported results',as
 });
 
 test('a checked retest may link to a local-only predecessor, never a rewritten one',async t=>{
-  const base=turn('报表的编码有问题。','已统一编码格式。');
+  const base=turn('报表的编码有问题。','收到。');
   const {pulse}=await setup(t,'prior',async rows=>{
     assert.equal(rows[0].round,2);
     assert.equal(rows[0].prior.question,base.question);
@@ -431,7 +436,7 @@ test('an idle panel drains 150 synthetic turns through real validation and stora
     return rows.map(({round})=>({...first,round}));
   },turns);
   let source=empty,batches=0;
-  for (let polls=0;polls<2500 && batches<50;polls++) {
+  for (let polls=0;polls<2500 && batches<30;polls++) {
     const status=await pulse(12000,{source,revision:'r'+batches});
     if (status==='running') await tick();
     if (status==='saved') {
@@ -439,12 +444,12 @@ test('an idle panel drains 150 synthetic turns through real validation and stora
       batches++;
     }
   }
-  assert.equal(batches,50);
-  assert.equal(seen.length,150);
+  assert.equal(batches,30);
+  assert.deepEqual(seen,Array.from({length:150},(_,i)=>i+1));
   assert.equal(new Set(seen).size,150);
   assert.deepEqual(coverage(turns,source).missing,[]);
   const log=JSON.parse(await readFile(join(dir,'review-budget.json'),'utf8'));
-  assert.equal(log.length,50);
+  assert.equal(log.length,30);
   assert.ok(log.every(row=>row.finished && !row.failed));
   assert.ok(log.at(-1).at-when<86400000);
 });
@@ -461,9 +466,9 @@ test('sleep deadlines distinguish deferred reviews from active jobs, retries and
   assert.equal(due(),undefined);
   now+=16000;
   assert.equal(await pulse([old]),'ready');
-  assert.equal(due(),when+600000);
+  assert.equal(due(),when+180000);
   assert.equal(calls,0);
-  now=when+600000;
+  now=when+180000;
   // A long sleep can expire the live worker lease. Require a fresh visible
   // idle window before a paid request, even when the deadline just passed.
   assert.equal(await pulse([old]),'waiting');
@@ -477,7 +482,7 @@ test('sleep deadlines distinguish deferred reviews from active jobs, retries and
   assert.equal(calls,1);
   now+=12000;
   assert.equal(await pulse([old]),'limited');
-  assert.equal(due(),when+616000+90000);
+  assert.equal(due(),when+196000+60000);
   for(let n=0;n<7;n++) {
     now+=12000;
     assert.equal(await pulse([old]),'limited');

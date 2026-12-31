@@ -9,7 +9,7 @@ import { clip, entriesFor, states } from './summary.mjs';
 import { unsafe, skipRecording, methodScore, resolveStatus, reportNote, tableRow, measurements, readSemantics } from './semantics.mjs';
 import { saveRows, notesPath } from './backfill.mjs';
 import { writeData } from './automatic.mjs';
-import { defaults, qualityLevels } from './preferences.mjs';
+import { defaults, qualityLevels, reviewBatchSize, schedules } from './preferences.mjs';
 
 const facts=[
   /放弃|撤回|撤掉|撤销|弃用|改用|没选|未采纳|回滚|不再用|不再使用|revert|discard|instead/i,
@@ -19,42 +19,46 @@ const facts=[
   /仍然|未测|未覆盖|待确认|尚未|失败|异常|限制|风险|无法|不支持|pending|failed/i,
   measurements
 ];
-const delay=10*60_000;
 const acknowledgement=/^(?:好[的啊]?|收到|谢谢|可以了|明白了|了解了|没问题|继续|ok|thanks)[！!。.，,\s]*$/i;
 
-// Use only bounded previews during ranking. Keep just three winners, without
-// sorting the entire conversation or materialising its original messages.
-export function selectRounds(turns,index,now,excluded=new Set()) {
-  const best=[];
-  let next=Infinity, oldest, eligible=0;
+// This exception only shortens the recent-turn guard. It never changes order.
+function canExpedite(t,answer) {
+  return adoption(t.question) || remedy(t.question) ||
+    /(?:放弃|撤销|弃用|回滚|不再使用|改用).{0,50}(?:因为|导致|为了)|(?:因为|由于).{0,50}(?:改用|放弃|撤销|回滚)/.test(answer) ||
+    /^(?:这个|那个|上一个|刚才的|照你|按你|就按|那就|按此|照此|你说的|我觉得你)/.test(t.question) ||
+    /^(?:待确认|觉得|认为|同时发现|非常赞同|这个|那个)|需不需要|是不是/.test(headline([t]));
+}
+
+// coverage() and the manual target filter preserve execution order.
+export function selectRounds(turns,index,now,excluded=new Set(),{
+  frequency=defaults.frequency,manual=false,reasons
+}={}) {
+  const rounds=[];
+  let next=Infinity;
+  const delay=schedules[frequency].recent*1000;
   for (const round of index.missing) {
-    const t=turns[round-1];
     if (excluded.has(round)) continue;
-    const a=t.answer.trim();
-    const signals=facts.reduce((n,re)=>n+Number(re.test(a)),0);
-    if (acknowledgement.test(a) || (a.length<12 && !signals) ||
-        (acknowledgement.test(t.question) && a.length<75 && !signals)) continue;
-    const urgent=adoption(t.question) || remedy(t.question) ||
-      /(?:放弃|撤销|弃用|回滚|不再使用|改用).{0,50}(?:因为|导致|为了)|(?:因为|由于).{0,50}(?:改用|放弃|撤销|回滚)/.test(a) ||
-      (round>turns.length-2 && (/^(?:这个|那个|上一个|刚才的|照你|按你|就按|那就|按此|照此|你说的|我觉得你)/.test(t.question) ||
-        /^(?:待确认|觉得|认为|同时发现|非常赞同|这个|那个)|需不需要|是不是/.test(headline([t]))));
-    const until=(t.completedAt || Date.parse(t.time))+delay;
-    const recent=round>turns.length-2 && until>now;
-    if (!urgent && recent) { next=Math.min(next,until); continue; }
-    oldest??=round;
-    eligible++;
-    // A noisy wall of text alone cannot outrank a short, evidenced decision.
-    const score=(recent ? 0 : 100)+(urgent ? 30 : 0)+signals*4 + Number(a.length>=100) + Number(a.length>=360)
-      + Number(/修复|为什么|如何选|怎么解决|如何解决|排查|怎么做|复测|评审|改进|取舍/.test(t.question))
-      + Math.min(3,Math.floor((turns.length-round)/8));
-    const pos=best.findIndex(b=>b.score<score);
-    if (pos!==-1) best.splice(pos,0,{round,score});
-    else if (best.length<3) best.push({round,score});
-    if (best.length>3) best.pop();
+    if (!manual) {
+      const t=turns[round-1], answer=t.answer.trim();
+      if (acknowledgement.test(answer)) {
+        reasons?.set(round,'trivial');
+        continue;
+      }
+      if (round>turns.length-2) {
+        const until=(t.completedAt || Date.parse(t.time))+delay;
+        const later=turns[round];
+        const answered=later && !later.pending && later.aborted===false && later.answer.trim();
+        if (until>now && !answered && !canExpedite(t,answer)) {
+          next=Math.min(next,until);
+          reasons?.set(round,'recent');
+          continue;
+        }
+      }
+    }
+    if (rounds.length<reviewBatchSize) rounds.push(round);
+    else reasons?.set(round,'slot');
   }
-  // Give an old gap one slot when at least two batches are waiting.
-  if (eligible>=6 && !best.some(b=>b.round===oldest)) best[2]={round:oldest};
-  return {rounds:best.map(b=>b.round).sort((a,b)=>a-b),next};
+  return {rounds,next};
 }
 
 function strip(text) {
@@ -110,7 +114,7 @@ function priorFor(t,note) {
 }
 
 export function reviewRows(turns,index,rounds,quality=defaults.quality,skipInvalid=false,grouping=defaults.grouping) {
-  if (!rounds.length || rounds.length>3 || rounds.some((n,i)=>!index.missing.includes(n) || (i && n<=rounds[i-1])))
+  if (!rounds.length || rounds.length>reviewBatchSize || rounds.some((n,i)=>!index.missing.includes(n) || (i && n<=rounds[i-1])))
     throw Error('摘要范围已变化。');
   const rows=[];
   for (const round of rounds) {

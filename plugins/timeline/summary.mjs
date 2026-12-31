@@ -1,5 +1,5 @@
 import { choiceParts, comparedChange, explicitChange, recoveredReason, supportedReason } from './decision.mjs';
-import { addTrace, addressedSlot, earlierReport, evidenceKey, scopeSignature, segments } from './intents.mjs';
+import { addTrace, addressedSlot, historyProse, evidenceKey, scopeSignature, segments } from './intents.mjs';
 import { issueKey } from './turn-data.mjs';
 import { bindingKey, topicHint } from './overview.mjs';
 import { adoption, contextualTopic } from './continuity.mjs';
@@ -547,10 +547,26 @@ function keepTitle(prior,next,base,hadModel,hasModel) {
     !(prior.state==='仅建议' && next.action);
 }
 
-function groupView(turns,{completed,priorNotes},{numbers,base,pr,relatedStart,submitted}) {
+// Display-only. Neither a composite card nor a neighbouring turn is evidence
+// for this execution. A replacement note takes precedence on the next render.
+function localHistory(t) {
+  if (t.index?.sensitive) return;
+  const answer=!t.pending && !t.aborted && historyProse(t.answer);
+  if (answer) {
+    const lines=parts(answer).filter(s=>!/[：:？?]$/.test(s));
+    const core=lines.find(s=>/^(?:结论|结果|总体|要点|总结|核心|最终|综上|答案)/.test(s)) ||
+      lines.find(s=>!suggestion.test(s) && (reporting(s) || finding.test(s) || passed(s))) ||
+      lines[0] || answer.split('\n')[0];
+    if (core) return ['answer',clip(core,190)];
+  }
+  const prompt=historyProse(t.question).split('\n')[0];
+  if (prompt) return ['question',clip(prompt,110)];
+}
+
+function groupView(turns,{completed,priorNotes},{numbers,base,pr,relatedStart,submitted},origin) {
   const start=numbers[0],end=numbers.at(-1);
   let view,automatic=false,j=0;
-  const history={};
+  const history={},localHistorySource={};
   if (base) {
     const subset=selectedTurns(turns,base);
     view=modelView(base,subset);
@@ -558,10 +574,9 @@ function groupView(turns,{completed,priorNotes},{numbers,base,pr,relatedStart,su
     j=members(base).length;
     if (numbers.length>1) {
       for (const n of numbers.slice(0,j)) {
-        const old=priorNotes.get(n);
-        if (old) history[n]=clip(old.evolution || prose(old.action || '') || prose(old.outcome || '') || old.remaining || '',64);
+        const old=priorNotes.get(n) || (j===1 ? base : undefined);
+        if (old) history[n]=clip(joinFacts(old.evolution || old.action || '',old.outcome || old.remaining || ''),190);
       }
-      if (j<numbers.length && !history[base.end]) history[base.end]=clip(view.outcome || view.action || view.question,64);
     }
   }
   while (j<numbers.length) {
@@ -572,7 +587,7 @@ function groupView(turns,{completed,priorNotes},{numbers,base,pr,relatedStart,su
       if (numbers.length>=2) {
         const change=sentences([next.evolution,next.attempt || (next.action && prose(note.action || '')),
           next.rationale && note.action && !note.action.replace(/防止/g,'避免').includes(next.rationale) && '选择理由为'+next.rationale]);
-        const result=prose(note.outcome || '') || next.outcome || note.remaining;
+        const result=prose(note.outcome || '') || note.remaining;
         if (change || result) history[round]=techNames(joinFacts(clip(change,190),clip(result||'',108)));
       }
       j++;
@@ -585,10 +600,6 @@ function groupView(turns,{completed,priorNotes},{numbers,base,pr,relatedStart,su
       next=summarize(block.map(n=>turns[n-1]));
       if (numbers.length>1) for (const n of block) {
         const row=turns[n-1];
-        if (n!==end) {
-          const report=earlierReport(row);
-          if (report) history[n]=clip(report,190);
-        }
         if (!/为了|为避免|为保证|为确保|为防止|以便|因为|撤掉|撤回|撤销|弃用|放弃|未采纳|回滚/.test(row.answer)) continue;
         const single=block.length===1 ? next : summarize([row]);
         if (single.rationale || single.evolution)
@@ -611,6 +622,20 @@ function groupView(turns,{completed,priorNotes},{numbers,base,pr,relatedStart,su
     if (note) automatic=true;
     view=next;
   }
+  if (numbers.length>1) for (const n of numbers) {
+    const t=turns[n-1];
+    const clean=!t.index?.sensitive && historyProse(history[n]);
+    if (clean) {
+      history[n]=clean.replace(/\n/g,' ');
+      if (!completed[n-1] && !priorNotes.has(n) && !(base?.start===n && base.end===n))
+        localHistorySource[n]='answer';
+    } else {
+      delete history[n];
+      const final=origin?.[n]?.final;
+      const fallback=localHistory(final===undefined ? t : {...t,answer:final});
+      if (fallback) [localHistorySource[n],history[n]]=fallback;
+    }
+  }
   // A proposal may acquire a new title when adopted. Check that title
   // against the original request before letting it replace the first goal.
   if (numbers.length>1 && !base && automatic && view.question!==completed[start-1]?.question)
@@ -622,6 +647,7 @@ function groupView(turns,{completed,priorNotes},{numbers,base,pr,relatedStart,su
     ...(numbers.length!==end-start+1 && {rounds:numbers}),
     ...(pr && {pr:'PR #'+pr.number}),...(relatedStart && {relatedStart}),
     ...(base && {curated:true}),...(automatic && {automatic:true}),
+    ...(Object.keys(localHistorySource).length && {localHistorySource}),
     ...(Object.keys(history).length && {history})};
 }
 
@@ -646,7 +672,7 @@ function project(turns,index) {
       // Retain it on disk but never paste it into every sibling.
       const note=p ? record?.parts?.find(s=>s.slot===slot) : record;
       rows.push(p?.turn || t);
-      origin.push({round,slot,source:t,...(target!==undefined && {target:address(i,target)})});
+      origin.push({round,slot,source:t,final:p?.final,...(target!==undefined && {target:address(i,target)})});
       completed.push(note && !index.notes.has(round) ? note : null);
       if (note) priorNotes.set(n,note);
     }
@@ -678,13 +704,14 @@ function toPhysical(entry,numbers,origin) {
     entry.relatedStart=related.round;
     if (related.slot) entry.relatedId=issueKey(related.round,related.slot);
   }
-  if (entry.history) entry.history=Object.fromEntries(Object.entries(entry.history).map(([n,v])=>[origin[n].round,v]));
+  for (const key of ['history','localHistorySource']) if (entry[key])
+    entry[key]=Object.fromEntries(Object.entries(entry[key]).map(([n,v])=>[origin[n].round,v]));
 }
 
 export function entriesFor(turns,index,grouping) {
   const {turns:rows,index:view,origin}=project(turns,index);
   return groupIssues(rows,view,grouping,origin).map(issue=>{
-    const entry=groupView(rows,view,issue);
+    const entry=groupView(rows,view,issue,origin);
     const first=entry.start-1;
     if (!entry.curated && first>0 && !rows[first].pending && !origin?.[first+1].slot &&
         !rows[first].index?.sensitive && !rows[first-1].index?.sensitive) {

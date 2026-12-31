@@ -127,7 +127,7 @@ test('invalid or stale replacements leave the previous file byte-for-byte intact
 });
 
 test('manual work waits while busy, card first, then gap-only fill with shared cooldown and no overlap',async t=>{
-  const turns=[...searchTurns,...Array.from({length:4},(_,i)=>({...searchTurns[0],
+  const turns=[...searchTurns,...Array.from({length:6},(_,i)=>({...searchTurns[0],
     question:'另外，给报表增加搜索功能'+i,answer:'搜索功能正常，回归测试通过。'}))];
   const seen=[];
   const q=await fixture(t,'priority',async payload=>{
@@ -157,16 +157,21 @@ test('manual work waits while busy, card first, then gap-only fill with shared c
     assert.equal(await q.pulse(extra),'saved');
     source=await sources('priority');
   }
-  assert.deepEqual(seen,['refine',[4,5,6],[7]]);
+  assert.deepEqual(seen,['refine',[4,5,6,7,8],[9]]);
   assert.equal(source.saved.length,1);
   assert.equal(q.status('fill').state,'saved');
   assert.deepEqual(coverage(turns,source).missing,[]);
 });
 
-test('old gaps outrank urgent recent turns until the latter age into history',()=>{
-  const turns=Array.from({length:5},(_,i)=>({...searchTurns[0],completedAt:now,
-    question:i<3?'介绍下项目。':'还是报错，修复一下。',...(i<3&&{answer:'已阅读文件，暂未提出任何其他变更。'})}));
-  assert.deepEqual(selectRounds(turns,coverage(turns,empty),now).rounds,[1,2,3]);
+test('a recent decision can skip the guard without jumping ahead of earlier eligible turns',()=>{
+  const turns=Array.from({length:7},(_,i)=>({...searchTurns[0],completedAt:now,
+    question:i<5?'介绍下项目。':'还是报错，修复一下。',...(i<5&&{answer:'已阅读文件，暂未提出任何其他变更。'})}));
+  const index=coverage(turns,empty);
+  assert.deepEqual(selectRounds(turns,index,now).rounds,[1,2,3,4,5]);
+  const earlier=new Set([1,2,3,4,5]);
+  assert.deepEqual(selectRounds(turns,index,now,earlier).rounds,[6]);
+  turns[6].question='就按这个方案做吧。';
+  assert.deepEqual(selectRounds(turns,coverage(turns,empty),now,earlier).rounds,[6,7]);
 });
 
 // Exercise the real dispatch, transcript reader, worker protocol and commit.
@@ -303,6 +308,12 @@ test('manual fill and refine can probe during a two-hour outage and per-key dela
     assert.equal(JSON.parse(await readFile(log,'utf8')).at(-1).outage,true);
     q.request({...intent,key:'e'.repeat(24)});
     assert.equal(await q.pulse(),'limited');
+    if (problem.includes('429')) {
+      assert.equal(q.status(intent.action).reason,'rate');
+      assert.equal(q.status(intent.action).wait,58000);
+      assert.equal(calls,1);
+      continue;
+    }
     assert.equal(q.status(intent.action).wait,1000);
     assert.equal(calls,1);
     assert.equal(await q.pulse(),'running');
@@ -322,7 +333,7 @@ test('a successful manual probe ends the outage and keeps automatic spacing',asy
   assert.equal(await q.pulse(),'saved');
   assert.equal(q.status().state,'saved');
   const index=coverage(searchTurns,empty);
-  assert.equal((await reserve(dir,now+3000,'another',searchTurns,index)).next,now+91000);
+  assert.equal((await reserve(dir,now+3000,'another',searchTurns,index)).next,now+61000);
   assert.ok((await reserve(dir,now+92000,'another',searchTurns,index)).rounds.length);
 });
 
@@ -348,7 +359,7 @@ test('worker distinguishes completed invalid content from an actual provider err
         send({id,result});
         if (method!=='turn/start') return;
         const ref={threadId:'temp',turnId:'one'};
-        if (mode==='limit') send({method:'error',params:{...ref,error:{codexErrorInfo:'usageLimitExceeded',message:'PRIVATE'}}});
+        if (mode==='limit') send({method:'error',params:{...ref,error:{codexErrorInfo:'usageLimitExceeded',message:'PRIVATE',data:{headers:{'Retry-After':'214'}}}}});
         else send({method:'item/completed',params:{...ref,item:{type:'agentMessage',text:'invalid json'}}});
         send({method:'turn/completed',params:{...ref,turn:{id:'one',status:mode==='limit'?'failed':'completed'}}});
       });
@@ -361,6 +372,7 @@ test('worker distinguishes completed invalid content from an actual provider err
     assert.equal(await q.pulse(),'fallback');
     const [row]=JSON.parse(await readFile(join(root,id,'review-budget.json'),'utf8'));
     assert.equal(row.outage,mode==='limit'?true:undefined);
+    assert.equal(row.rateUntil,mode==='limit'?row.at+214000:undefined);
     assert.equal(q.status('fill').state,'failed');
     assert.match(q.status('fill').message,mode==='limit'?/额度/:/核验/);
     assert.doesNotMatch(JSON.stringify(q.status('fill')),/PRIVATE/);

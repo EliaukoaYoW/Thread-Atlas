@@ -1,10 +1,10 @@
-## What's new in v0.34.3
+## What's new in v0.34.4
 
-- **Keep the same turn while Codex waits for you.** A clarification can appear before a task is finished. The card now stays in progress while you answer or revise the request.
-- **See each change in context.** Expand a card to see confirmations, corrections and withdrawals under the turn they belong to. Results reported during a turn appear together, with repeated status updates left out.
-- **Jump between turns in local Mac chats.** Navigation now follows the order of individual messages, even when several share a turn number. It skips the pinned copy of the latest message when scrolling forward. If the original request is missing from the displayed history, the timeline can jump to a verified follow-up for that same issue and tell you where you landed.
+- **Catch up in order.** Automatic summaries and manual backfill now process up to five eligible turns per batch, oldest first. Turns that need to wait no longer hold up the rest. Per-turn excerpt limits and verification rules stay the same.
+- **Read every step in a discussion.** When a turn still needs a summary, its history row shows a labeled local excerpt from that reply or a short version of the original question, when safe. The verified summary replaces the preview automatically.
+- **Shorter waits for manual backfill.** Batches run one at a time, with at least 15 seconds between manual batch starts. Work pauses while the chat is active and respects service rate limits. Settings show the updated schedule.
 
-The turn status and history changes also apply to Linux. For a remote chat, check for updates in the timeline on that server. This release leaves the remote navigation helper unchanged.
+A small local diagnostic log helps distinguish waiting, failed and saved turns. It stores no conversation text or model output. See PRIVACY.md for details.
 
 Use `thread-atlas.zip` for installation. The smaller `thread-atlas-linux-update.zip` is for the Linux in-panel updater only.
 
@@ -29,13 +29,13 @@ For manual installation on macOS, download **thread-atlas.zip** under Assets. Ch
 
 New installations use your ChatGPT allowance to summarize selected conversation excerpts. For local summaries only, use `sh Install.command --local-only`.
 
-## v0.34.3 更新内容
+## v0.34.4 更新内容
 
-- **等待确认时保持「进行中」。** Codex 执行中途向你提问时，卡片不会提前显示「已处理」。同一次执行里的确认、补充和修改共用原轮号。
-- **逐轮回看改了什么。** 展开卡片就能在对应轮次下看到确认、修改和撤回。同一问题在一轮内完成的多项成果合并展示，减少重复汇报。
-- **修复 Mac 本地会话跳转。** 同一轮有多条消息时，定位按消息先后顺序翻页，向下查找时跳过固定在列表末尾的最新消息。优先定位原请求。如果界面没有显示原请求，时间线会尝试核验同一问题的后续消息，并提示实际落点。
+- **按轮次顺序补齐。** 自动整理和手动补齐都从最早符合条件的轮次开始，每批最多 5 轮。暂时无法处理的轮次先跳过，后面的轮次可以继续整理。每轮摘录长度和核验标准保持不变。
+- **逐轮记录有内容可看。** 独立摘要尚未生成时，优先显示该轮回答的「本地摘录」，其次显示精简的「原提问」。无法安全摘录时会给出提示。模型摘要通过核验后自动替换预览。
+- **手动补齐减少等待。** 连续补齐时每批依次执行，两次启动至少间隔 15 秒。主对话执行期间仍会暂停，遇到服务限流会按要求等待。设置中可以查看各档调度时间。
 
-Linux 同样获得轮次状态和逐轮记录的改进。远程会话请在对应服务器的时间线设置中检查更新。本次未更改远程定位助手。
+本机新增精简的调度记录，用于区分等待、失败和保存等状态。记录不含问答正文或模型输出，详情见 PRIVACY.md。
 
 手动安装使用 `thread-atlas.zip`。较小的 `thread-atlas-linux-update.zip` 仅供 Linux 面板内更新使用。
 

@@ -161,7 +161,8 @@ test('automatic title policy distinguishes no setting from refusal, excludes sen
 
 test('automatic directory runs when fragmented, never on idle healthy lists or after opt-out',async t=>{
   const {turns,source}=portfolio();
-  const input={...await sources('directory'),...source};
+  await writeFile(join(root,'directory.backfill.json'),JSON.stringify(source.filled));
+  const input=await sources('directory');
   const healthy=structuredClone(input);
   for (const e of healthy.filled) e.topic='文档校验';
   assert.equal(planDirectory(turns,coverage(turns,healthy),Date.now()),undefined);
