@@ -1,10 +1,10 @@
 import { join } from 'node:path';
-import { createDiagnostics, locked } from './diagnostics.mjs';
+import { createDiagnostics, locked, rejectCode } from './diagnostics.mjs';
 import { data, loadData, writeData } from './automatic.mjs';
 import { bindDirectory, planDirectory } from './directory.mjs';
 import { coverage, directoryPath, sources } from './backfill.mjs';
 import { selectRounds, reviewRows, jobKeys, commitReview, refinementPlan, commitRefinement } from './review.mjs';
-import { fingerprint } from './turn-data.mjs';
+import { fingerprint, issueRound } from './turn-data.mjs';
 import { reviewWithCodex, failureMessage, IsolationFailure, retryDelay } from './review-worker.mjs';
 import { defaults, schedules } from './preferences.mjs';
 
@@ -65,8 +65,17 @@ export async function reserve(dir,now,id,turns,index,frequency=defaults.frequenc
     const due=Math.max(rateUntil,next,active ? Math.min(active.activeUntil,now+3000) : 0);
     const claim=()=>history.push({at:now,...(hold && {activeUntil:now+60_000+lease})});
     const failures=new Map();
-    for (const row of history) for (const {key,count} of row.failed||[])
-      failures.set(key,{count,finished:row.finished,until:row.finished+retryDelays[count-1]});
+    for (const row of history) for (const {key,count,code} of row.failed||[])
+      failures.set(key,{count,code:rejectCode(code),finished:row.finished,until:row.finished+retryDelays[count-1]});
+    function attemptsFor(keys,rounds) {
+      const retryCodes=new Map();
+      const attempts=keys.map((key,i)=>{
+        const failure=failures.get(key);
+        if (failure?.code && rounds[i]!==undefined) retryCodes.set(issueRound(rounds[i]),failure.code);
+        return 1+(failure?.count || 0);
+      });
+      return {keys,attempts,retryCodes,retry:attempts.some(n=>n>1)};
+    }
     const excluded=new Set();
     let retryAt=Infinity;
     // An explicit retry may probe an earlier failure. If another panel
@@ -96,8 +105,8 @@ export async function reserve(dir,now,id,turns,index,frequency=defaults.frequenc
       const failed=failures.get(key);
       if (failed?.finished>task.requestedAt) return {result:{joined:[task.start],rounds:[]}};
       claim();
-      return {save:true,result:{at:now,keys:[key],attempts:[1+(failed?.count||0)],
-        rounds:[task.start],retry:!!failed}};
+      const rounds=[task.start];
+      return {save:true,result:{at:now,rounds,...attemptsFor([key],rounds)}};
     }
     const plan=selectRounds(turns,index,now,excluded,{frequency,manual,reasons});
     if (joined.length) plan.joined=joined;
@@ -112,8 +121,7 @@ export async function reserve(dir,now,id,turns,index,frequency=defaults.frequenc
       keys=[key];
     } else keys=jobKeys(id,turns,plan.rounds);
     claim();
-    const attempts=keys.map(key=>1+(failures.get(key)?.count||0));
-    return {save:true,result:{...plan,at:now,keys,attempts,retry:attempts.some(n=>n>1)}};
+    return {save:true,result:{...plan,at:now,...attemptsFor(keys,plan.rounds)}};
   });
 }
 
@@ -145,8 +153,12 @@ async function finish(dir,now,job,accepted) {
       return {save:true};
     }
     // Persist the ordinal, so older rows ageing out cannot shorten a cooldown.
-    const failed=job.keys.flatMap((key,i)=>accepted.includes(job.planned[i]) ? [] :
-      [{key,count:Math.min(retryDelays.length,job.attempts[i])}]);
+    const failed=job.keys.flatMap((key,i)=>{
+      const n=job.planned[i];
+      if (accepted.includes(n)) return [];
+      const code=rejectCode(job.rejections?.get(n));
+      return [{key,count:Math.min(retryDelays.length,job.attempts[i]),...(code && {code})}];
+    });
     if (failed.length) row.failed=failed;
     if (job.failure) row.outage=true;
     return {save:true};
@@ -164,7 +176,7 @@ function start(job,rows,run,dir,clock) {
   Promise.resolve().then(()=>{
     signal.throwIfAborted();
     if (run!==reviewWithCodex) onSubmitted();
-    return run(rows,signal,job.quality,job.retry,{onSubmitted});
+    return run(rows,signal,job.quality,job.retry,{onSubmitted,retryCodes:job.retryCodes});
   }).then(notes=>{
     if (!signal.aborted) job.notes=notes;
   }).catch(error=>{
@@ -193,7 +205,7 @@ export function createScheduler({run=reviewWithCodex,clock=Date.now,dir=data}={}
   const record=createDiagnostics(dir,clock);
   function dispatch(id,rows,rounds) {
     const active=job;
-    active.report=reason=>record(id,rounds.map(n=>[n,reason]));
+    active.report=(reason,code)=>record(id,rounds.map(n=>[n,reason,code]));
     active.report('selected');
     start(active,rows,run,dir,clock);
   }
@@ -315,6 +327,7 @@ export function createScheduler({run=reviewWithCodex,clock=Date.now,dir=data}={}
       const done=job;
       job=undefined;
       let accepted=[];
+      done.rejections=new Map();
       try {
         if (done.notes && done.task?.action==='refine') {
           await commitRefinement(id,turns,source,coverage(turns,source),done);
@@ -333,6 +346,10 @@ export function createScheduler({run=reviewWithCodex,clock=Date.now,dir=data}={}
         // Empty/invalid model rows fail closed, but independent fill targets
         // must still be tried. Filesystem failures terminate the task.
         if (error.code) done.storage=true;
+        // Per-row failures already carry their own codes. A malformed batch
+        // or a rejected card has only one error, never an error per omission.
+        else if (!done.directory && !done.rejections.size && rejectCode(error.rejectCode))
+          for (const n of done.rounds) done.rejections.set(n,error.rejectCode);
       } finally {
         // A click during an automatic call joins its result. The new
         // request must not resubmit rejected or omitted rows in that call.
@@ -356,12 +373,19 @@ export function createScheduler({run=reviewWithCodex,clock=Date.now,dir=data}={}
         if (!done.directory) {
           const outcomes=done.planned.map(n=>{
             const reason=accepted.includes(n)?'saved':done.incompatible?'unsupported':
-              done.failure?'service':done.storage?'storage':!done.rounds.includes(n)?'rejected':
+              done.failure?'service':done.storage?'storage':
+              done.rejections.has(n) || !done.rounds.includes(n)?'rejected':
               Array.isArray(done.notes) && !done.notes.some(note=>note?.round===n)?'omitted':'rejected';
-            return [n,reason];
+            return [n,reason,done.rejections.get(n)];
           });
-          if (t?.action==='refine') await done.report(outcomes[0][1]);
-          else await record(id,outcomes);
+          if (t?.action==='refine') await done.report(outcomes[0][1],outcomes[0][2]);
+          else {
+            // A split turn can save one part while rejecting another. Log both
+            // without retrying the successful part or marking it as failed.
+            const partial=accepted.filter(n=>done.rejections.has(n));
+            if (partial.length) await record(id,partial.map(n=>[n,'rejected',done.rejections.get(n)]));
+            await record(id,outcomes);
+          }
         }
       }
       if (done.incompatible) {
@@ -464,7 +488,7 @@ export function createScheduler({run=reviewWithCodex,clock=Date.now,dir=data}={}
       throw error;
     }
     const rounds=rows.map(row=>row.round);
-    job={at:plan.at,keys:plan.keys,attempts:plan.attempts,planned:plan.rounds,rounds,retry:plan.retry,quality,grouping,task,
+    job={...plan,planned:plan.rounds,rounds,quality,grouping,task,
       digest:fingerprint([jobKeys(id,turns,rounds),rows]),controller:new AbortController()};
     if (!rows.length) {
       job.done=true;

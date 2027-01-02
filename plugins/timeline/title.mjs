@@ -1,3 +1,4 @@
+import { comparisonText } from './text-primitives.mjs';
 import { informationKind } from './semantics.mjs';
 import { adoption } from './continuity.mjs';
 import { intent } from './focus.mjs';
@@ -5,7 +6,7 @@ import { imageOnly, readable } from './turn-data.mjs';
 
 // Local topic labels are composed from a subject and an intent. Keep the literal
 // request in the transcript only. The same quality gate applies to saved titles.
-const compact = s => s.normalize('NFKC').toLowerCase().replace(/[\p{P}\p{S}\s]/gu,'');
+const compact = s => comparisonText(s.normalize('NFKC'));
 const conversational = /^(?:你好|麻烦|请|帮忙|帮我|我[们想要的]|能否|能不能|能不|可不可以|可以|怎么|如何|为啥|为什么|有没有|这个|那个|接下来|继续|再帮|你|咱们)|[吗呢吧呀啊嘛呗啦哦]$|^(?:can you|could you|how do|please|why is)\b/i;
 export const titleGuide = '以用户要解决的问题或要弄清的规则为题，书面短语，建议 8–20 字，最多 32 字。先去掉举例、假设和测试数据，再概括仍成立的目标与限制。回答只用于补全指代，局部做法、验证样本和编号不能替代目标。追问时回看最初目标，纠正偏题的旧标题。问“轮次怎么算追加或新开，比如提 PR 后又修复”写“轮次归并判定规则”，不写“PR 修订”。问“首页为何慢”，即使用了缓存，仍以首页加载性能为题。不要照抄提问，不用问句、祈使句、语气词、句末标点或未经证实的结论。';
 

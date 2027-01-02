@@ -4,7 +4,7 @@ import { mkdtemp,readFile,writeFile,stat,rm } from 'node:fs/promises';
 import { setImmediate as tick,setTimeout as wait } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { searchTurns,searchRecords } from './search-decisions.mjs';
+import { searchTurns,searchRecords,searchNotes } from './search-decisions.mjs';
 
 const root=await mkdtemp(join(tmpdir(),'atlas-complete-'));
 process.env.PLUGIN_DATA=process.env.CODEX_HOME=root;
@@ -14,7 +14,7 @@ const {schedules}=await import('../plugins/timeline/preferences.mjs');
 const {turnSignature,revisionOf}=await import('../plugins/timeline/turn-data.mjs');
 const {entriesFor}=await import('../plugins/timeline/summary.mjs');
 const {coverage,sources}=await import('../plugins/timeline/backfill.mjs');
-const {selectRounds,jobKeys,reviewRows}=await import('../plugins/timeline/review.mjs');
+const {selectRounds,jobKeys,reviewRows,checkReviewNote,refinementPlan,commitRefinement}=await import('../plugins/timeline/review.mjs');
 const {retryDelay}=await import('../plugins/timeline/review-worker.mjs');
 const {createDiagnostics}=await import('../plugins/timeline/diagnostics.mjs');
 const empty={saved:[],automatic:[],filled:[]},now=Date.now(),watch='visible';
@@ -320,4 +320,137 @@ test('diagnostics show recent, busy and cancellation, without turning a cancella
   }
   assert.deepEqual(events.map(e=>e.reason),['busy','recent','selected','submitted','cancelled']);
   assert.doesNotMatch(JSON.stringify(events),/private-id/);
+});
+
+test('formatting differences are harmless, but quotes cannot jump paragraphs, operators or numbers',()=>{
+  const note=valid({round:1});
+  const row={round:1,question:'检查导出内容',answer:
+    '最终显示 **1 轮、2 个问题**，可分别回看。\n\n__状态__：\x60GitHub\x60（已连接）！\n| 测试 | **283/283** 通过。 |\n| 重试 | 关闭 |\n判定 A || B，C++ 不可用。'};
+  for (const evidence of ['最终显示1轮、2个问题,可分别回看.', '最终显示 **1 轮',
+    '2 个问题**，可分别回看。', '状态:github(已连接)!',
+    '测试 283/283通过.', '| 测试 | 283/283 通过。 |']) {
+    const checked=checkReviewNote(row,{...note,evidence});
+    assert.ok(!('evidence' in checked));
+  }
+  for (const evidence of ['最终显示 1 轮、3 个问题','可分别回看。状态','状态已连接','A B，C++','283/283通过。重试',
+    'C 不可用','** | **','**a**','\x60\x60\x60','283/283 未通过','第 1 轮']) {
+    assert.throws(()=>checkReviewNote(row,{...note,evidence}),{rejectCode:'evidence_mismatch'});
+  }
+  for (const [patch,rejectCode] of [[{round:2},'invalid_fields'],[{action:'已完成。'},'vague_action'],
+    [{question:'检查报表'},'title_issue'],
+    [{outcome:'| 已完成 | 否 |'},'table_outcome']])
+    assert.throws(()=>checkReviewNote({...turn(1),round:1},{...note,...patch}),{rejectCode});
+});
+
+test('formatted change evidence is scoped to one source and still needs a supported decision',()=>{
+  const row={...searchTurns[1],question:'发现**刚发布**的内容搜不到，还是撤掉吧。',round:2};
+  const note={...searchNotes[1],changeEvidence:'发现刚发布的内容搜不到,还是撤掉吧'};
+  assert.equal(checkReviewNote(row,note).evolution,note.evolution);
+  for(const changeEvidence of ['发现历史内容搜不到','还是撤掉吧。已撤掉结果缓存'])
+    assert.equal(checkReviewNote(row,{...note,changeEvidence}).evolution,undefined);
+});
+
+test('card refinement allows formatted quotes but verified results must come from the final member',async()=>{
+  const turns=[turn(1,'已完成导入。'),turn(2,'复测：**CSV** \x60导出\x60通过。')];
+  const source={...empty,saved:[{start:1,end:2,question:'报表文件导出优化',signature:'v2-'+revisionOf(turns),
+    state:'已处理',action:'',outcome:'报表已保存。'}]};
+  const index=coverage(turns,source),{digest,rounds}=refinementPlan(turns,index,1);
+  assert.deepEqual(rounds,[1,2]);
+  const commit=patch=>commitRefinement('sample-refine',turns,source,index,{start:1,digest,
+    notes:[{...valid({round:1}),state:'已验证',outcome:'CSV 导出通过。',evidence:'复测:csv导出通过.',...patch}]});
+  for(const evidence of ['已完成导入。','完成导入。复测','复测:csv导出未通过.'])
+    await assert.rejects(commit({evidence}),{rejectCode:'evidence_mismatch'});
+  await assert.rejects(commit({question:'如何导出？'}),{rejectCode:'title_issue'});
+  await commit({});
+  const {saved}=await sources('sample-refine');
+  assert.equal(saved[0].outcome,'CSV 导出通过。');
+  assert.doesNotMatch(JSON.stringify(saved),/evidence|复测/);
+});
+
+test('all five rejection codes reach the correct retries without retaining model text',async t=>{
+  const cases=[
+    ['evidence_mismatch',{evidence:'PRIVATE guessed'}],
+    ['title_issue',{question:'为什么 PRIVATE？'}],
+    ['vague_action',{action:'已处理。'}],
+    ['table_outcome',{outcome:'| PRIVATE | 未完成 |'}],
+    ['invalid_fields',{state:'PRIVATE'}]
+  ];
+  const codes=cases.map(([code])=>code),calls=[];
+  const q=await fixture(t,'five-reasons',5,async (rows,signal,quality,retry,{retryCodes})=>{
+    calls.push({retry,codes:[...retryCodes]});
+    return calls.length===1 ? rows.map((row,i)=>({...valid(row),...cases[i][1]})) : rows.map(valid);
+  });
+  await q.request(fill);
+  await q.pulse();
+  assert.equal(await q.pulse(1000),'fallback');
+  const events=await read(q.dir),budget=await read(q.dir,'review-budget');
+  assert.deepEqual(events.filter(e=>e.reason==='rejected').map(e=>e.code),codes);
+  assert.deepEqual(budget[0].failed.map(f=>f.code),codes);
+  assert.ok(!budget[0].outage);
+  assert.doesNotMatch(JSON.stringify([events,budget]),/PRIVATE|报表|列名|five-reasons|已处理/);
+  const expected=codes.map((code,i)=>[i+1,code]);
+  // Let the panel lease expire. Reopen it after backoff to force a ledger read.
+  assert.equal(await q.pulse(121000),'waiting');
+  assert.equal(await q.pulse(10000),'running');
+  assert.equal(await q.pulse(1000),'saved');
+  assert.deepEqual(calls,[{retry:false,codes:[]},{retry:true,codes:expected}]);
+  assert.equal((await sources('five-reasons')).filled.length,5);
+});
+
+test('partial acceptance keeps prior feedback isolated from omitted, successful and changed turns',async t=>{
+  const q=await fixture(t,'mixed-reasons',4,async rows=>[valid(rows[0]),
+    {...valid(rows[1]),question:'如何再试？'},{...valid(rows[3]),evidence:'编造内容'}]);
+  await q.request(fill);
+  await q.pulse();
+  assert.equal(await q.pulse(1000),'saved');
+  const [budget]=await read(q.dir,'review-budget');
+  assert.deepEqual(budget.failed.map(e=>e.code),['title_issue',undefined,'evidence_mismatch']);
+  const events=await read(q.dir);
+  assert.ok(events.every(e=>e.reason==='rejected' || !('code' in e)));
+  assert.ok(events.some(e=>e.round===3 && e.reason==='omitted'));
+  q.turns[3]=turn(4,'新的独立回答。');
+  const index=coverage(q.turns,await sources('mixed-reasons'));
+  const plan=await reserve(q.dir,q.at()+120000,'mixed-reasons',q.turns,index);
+  assert.deepEqual(plan.rounds,[2,3,4]);
+  assert.deepEqual([...plan.retryCodes],[[2,'title_issue']]);
+});
+
+test('diagnostics accept only known codes on rejected events and track a changed reason',async()=>{
+  const dir=await dirFor(),emit=createDiagnostics(dir,()=>now);
+  await emit('private',[[2,'rejected','PRIVATE'],[3,'service','title_issue']]);
+  for(const code of ['title_issue','title_issue','vague_action']) await emit('private',[[2,'rejected',code]]);
+  const events=await read(dir);
+  assert.deepEqual(events.map(e=>e.code),[undefined,undefined,'title_issue','vague_action']);
+  assert.doesNotMatch(JSON.stringify(events),/PRIVATE/);
+});
+
+test('an explicit refinement retry receives its own feedback and no previous output',async t=>{
+  const seen=[];
+  const q=await fixture(t,'refine-feedback',1,async (card,signal,quality,retry,{retryCodes})=>{
+    seen.push([...retryCodes]);
+    const note=valid(card);
+    return [retry ? note : {...note,evidence:'PRIVATE made up'}];
+  });
+  const task={action:'refine',start:1,key:'first'};
+  await q.request(task);
+  assert.equal(await q.pulse(),'running');
+  assert.equal(await q.pulse(1000),'fallback');
+  assert.deepEqual((await read(q.dir)).filter(e=>e.code).map(e=>e.code),['evidence_mismatch']);
+  assert.doesNotMatch(JSON.stringify(await read(q.dir,'review-budget')),/PRIVATE/);
+  await q.request({...task,key:'second'});
+  assert.equal(await q.pulse(2000),'running');
+  assert.equal(await q.pulse(1000),'saved');
+  assert.deepEqual(seen,[[],[[1,'evidence_mismatch']]]);
+  assert.equal((await sources('refine-feedback')).saved.length,1);
+});
+
+test('unknown model round IDs are a structural rejection, not a missing answer',async t=>{
+  const q=await fixture(t,'bad-round',1,async rows=>[{...valid(rows[0]),round:999}]);
+  await q.request(fill);
+  await q.pulse();
+  assert.equal(await q.pulse(1000),'fallback');
+  const events=await read(q.dir);
+  assert.deepEqual(events.filter(e=>e.reason==='rejected').map(e=>[e.round,e.code]),[[1,'invalid_fields']]);
+  assert.ok(!events.some(e=>e.reason==='omitted' || e.round===999));
+  assert.equal((await read(q.dir,'review-budget'))[0].failed[0].code,'invalid_fields');
 });

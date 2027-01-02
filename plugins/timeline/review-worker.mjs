@@ -7,6 +7,7 @@ import { home } from './transcript.mjs';
 import { linuxHost } from './host.mjs';
 import { codexCandidates, workerEnv, workerArgs, threadOptions, confirmsIsolation } from './codex-cli.mjs';
 import { kinds } from './semantics.mjs';
+import { retryAdvice } from './diagnostics.mjs';
 import { states } from './summary.mjs';
 import { defaults, qualityLevels } from './preferences.mjs';
 
@@ -112,7 +113,7 @@ function failure(error) {
 // One deadline for all candidates. Only local startup and isolation failures
 // are retryable. Credentials, provider errors and model turns are never replayed.
 export async function reviewWithCodex(rows,signal,quality,retry,{
-  readHost=linuxHost,env=process.env,platform=process.platform,check,launch=spawn,onSubmitted
+  readHost=linuxHost,env=process.env,platform=process.platform,check,launch=spawn,onSubmitted,retryCodes
 }={}) {
   signal=AbortSignal.any([signal,AbortSignal.timeout(60_000)]);
   signal.throwIfAborted();
@@ -131,7 +132,7 @@ export async function reviewWithCodex(rows,signal,quality,retry,{
       try {
         proc=launch(binary,workerArgs,{cwd,env:childEnv,
           stdio:['pipe','pipe','ignore'],killSignal:'SIGKILL',signal});
-        return await session(proc,rows,signal,quality,retry,onSubmitted);
+        return await session(proc,rows,signal,quality,retry,onSubmitted,retryCodes);
       } catch (error) {
         signal.throwIfAborted();
         const reason=proc ? error : new CliStartFailure();
@@ -158,7 +159,19 @@ export async function reviewWithCodex(rows,signal,quality,retry,{
   }
 }
 
-export async function session(proc,rows,signal,quality=defaults.quality,retry=false,onSubmitted) {
+// Feedback is rebuilt from fixed instructions and the actual input IDs only.
+// Never interpolate a saved code, model response or exception into the prompt.
+function retryInstructions(rows,codes) {
+  const hints=[];
+  for (const n of new Set((Array.isArray(rows) ? rows : [rows]).map(r=>r.round))) {
+    const hint=retryAdvice(codes?.get(n));
+    if (hint && Number.isSafeInteger(n) && n>0) hints.push('第 '+n+' 轮请'+hint);
+  }
+  return hints.length ? '\n上次核验未通过。以下提示仅针对指定轮次，仍须按顺序返回本批全部条目。\n'+hints.join('\n') :
+    '\n本批有重试项。逐轮核对编号与证据原文，缺少明确方法时将 action 留空，避免把完成进度当作方案。';
+}
+
+export async function session(proc,rows,signal,quality=defaults.quality,retry=false,onSubmitted,retryCodes) {
   const refining=Array.isArray(rows?.turns);
   const directory=!Array.isArray(rows) && !refining;
   const multipart=Array.isArray(rows) && rows.some(row=>row.issues);
@@ -166,7 +179,7 @@ export async function session(proc,rows,signal,quality=defaults.quality,retry=fa
     row.issues.map((p,i)=>({round:row.round,...p,canLink:false,...(!i && row.catalogue && {catalogue:row.catalogue})})) :
     [{...row,part:0}]);
   const {effort,guide}=qualityLevels[quality];
-  const retryGuide=retry?'\n本批有重试项。逐轮核对编号与证据原文，缺少明确方法时将 action 留空，避免把完成进度当作方案。':'';
+  const retryGuide=retry && !directory ? retryInstructions(rows,retryCodes) : '';
   const reader=createInterface({input:proc.stdout});
   const lines=reader[Symbol.asyncIterator]();
   // A failed spawn need not emit EOF. Close the reader to wake a pending read.

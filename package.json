@@ -5,7 +5,10 @@
   "type": "module",
   "engines": { "node": ">=20.3" },
   "scripts": {
+    "build:panel": "node scripts/build_panel.mjs",
+    "check:panel": "node scripts/build_panel.mjs --check",
     "test": "node --test test/*.test.mjs",
+    "test:panel-patch": "node test/panel-patch.mjs",
     "test:installer": "node test/installer.mjs",
     "test:update": "node test/update-install.mjs",
     "release": "python3 scripts/package_release.py"

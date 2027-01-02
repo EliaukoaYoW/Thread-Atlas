@@ -1,12 +1,12 @@
 import { attachment, issueKey, issueRound, members, turnSignature } from './turn-data.mjs';
-import { management, optedOut, skipRecording, unsafe } from './semantics.mjs';
+import { management, optedOut, skipRecording, unsafe, replaceClosedCode } from './text-primitives.mjs';
 import { adoption, remedy, focusShift } from './continuity.mjs';
 import { intent } from './focus.mjs';
 import { addressedSlot } from './intents.mjs';
 
 const follow = /^(再(?!见)|那|然后|继续|所以|还是|同样|照这个|按(这个|上面|刚才|方案)|就用|这样|这个|它|为什么|还有吗|能否再|能看出|能查出|试试|换成|确认一下|结果呢|好的?$|可以[。！!]*$|不行|没用|仍然|现在呢|and\b|what about\b|try again|continue\b)|^.{1,18}也(能|可以|需要|有|要).{0,20}(吗|么|呢|？|\?)/i;
 const topicChange = /^(新问题|另一个|另外|接下来|换个|换一个|现在帮我|先不|其他问题|顺便|new (question|topic)|unrelated)/i;
-export const plain = s => s.replace(/```[\s\S]*?```/g, ' ').replace(/!?\[([^\]]*)\]\([^)]+\)/g, '$1')
+export const plain = s => replaceClosedCode(s,' ').replace(/!?\[([^\]]*)\]\([^)]+\)/g, '$1')
   .replace(/^[\s#>*-]+/gm, '').replace(/[*`]|[^]*/g, '').trim();
 
 function terms(s) {

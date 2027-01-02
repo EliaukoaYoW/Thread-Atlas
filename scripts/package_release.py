@@ -15,7 +15,7 @@ LOCAL_PATH = re.compile(rb"/(?:Users/[^/\s\x00]+|home/[^/\s\x00]+|private/tmp|(?
 MODULES = """
 automatic backfill background-mode codex-cli continuity decision desktop-assistant diagnostics directory focus host icon intents remote-identity
 lifecycle mac-locator navigate navigator overview pair preferences review-worker review rollout runtime scheduler
-semantics server sleep summary title transcript turn-data updates install-update
+semantics server sleep summary text-primitives title transcript turn-data updates install-update
 """.split()
 ASSETS = ["plugin.json", "mcp.json", "panel.html", "reveal-mac.js",
           "assets/timeline.png", "assets/timeline.svg"]

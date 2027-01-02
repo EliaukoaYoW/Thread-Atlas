@@ -6,8 +6,11 @@ import { historyQuestion, fullTurn, turnSignature, fingerprint, members, revisio
 import { cardKey, issueKey } from './turn-data.mjs';
 import { reviewSegments, scopedTurn, scopeSignature } from './intents.mjs';
 import { clip, entriesFor, states } from './summary.mjs';
-import { unsafe, skipRecording, methodScore, resolveStatus, reportNote, tableRow, measurements, readSemantics } from './semantics.mjs';
-import { saveRows, notesPath } from './backfill.mjs';
+import { methodScore, resolveStatus, reportNote, measurements } from './semantics.mjs';
+import { unsafe, unsafeTurn, skipRecording, protectedCode, tableRow, replaceFences,
+  redactExcerpt, constraints, speculativeRequest } from './text-primitives.mjs';
+import { saveRows, notesPath, validatedFields } from './backfill.mjs';
+import { rejection } from './diagnostics.mjs';
 import { writeData } from './automatic.mjs';
 import { defaults, qualityLevels, reviewBatchSize, schedules } from './preferences.mjs';
 
@@ -62,19 +65,17 @@ export function selectRounds(turns,index,now,excluded=new Set(),{
 }
 
 function strip(text) {
-  return text.replace(/(?:\x60{3}|~{3})([\s\S]*?)(?:\x60{3}|~{3}|$)/g,(_,block)=>{
+  const excerpt=replaceFences(text,(_,block)=>{
     // Do not promote a code sample to a result or replay a long trace.
-    if (unsafe.test(block) || /BEGIN .*KEY|(?:secret|access[_-]?key|authorization|cookie|pwd|credential|密钥)\s*[:=]|(?:gh[pousr]_|github_pat_|AKIA)[\w-]{10,}/i.test(block)) return ' … ';
+    if (protectedCode(block)) return ' … ';
     const code=block.replace(/^[\w+-]{1,16}\s*\n/,'').trim();
     const keep=code.length<=220 ? code : code.split('\n').filter(line=>
       /\b(?:pass(?:ed)?|fail(?:ed|ure)?|errors?|p9[059])\b|\d\s*ms\b|测试通过|失败|耗时/i.test(line) &&
       line.length<=180).slice(0,5).join('\n');
     const safe=keep.replace(/(?:[A-Za-z]:[\\/]|(?:^|(?<=[\s="'(]))(?:\.{1,2}|~)?\/)[^\s"'<>）)]+/gm,'[路径]');
     return safe ? '\n[代码或日志]\n'+clip(safe,360)+'\n[/代码或日志]\n' : ' … ';
-  })
-    .replace(/!\[[^\]\n]*\]\([^)\n]*\)|data:image\/[^\s]+/gi,'[图片]')
-    .replace(/https?:\/\/[^\s)）]+|(?:file:\/\/)?(?:[A-Za-z]:[\\/]|~?\/(?:Users|home|private|var|tmp|root|opt|etc|mnt|srv|usr|Volumes|workspaces)\/)[^\s)）]+/gi,'[链接或路径]')
-    .replace(/(?<![\w.+-])[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi,'[邮箱]').trim();
+  });
+  return redactExcerpt(excerpt);
 }
 
 // Reserve room for evidence in the middle of a long reply. Never replay a
@@ -87,8 +88,8 @@ function extract(t,{question:qMax,answer:aMax}) {
   let question=q;
   if (q.length>qMax) {
     const middle=q.slice(qMax-tail,-tail);
-    const why=middle.match(/[（(](?:保持|保留|避免|防止|确保)[^()（）\n。]{4,36}[）)]/)?.[0];
-    const context=why && !/假如|如果|比如|例如|假设|建议|^[ \t]*>/m.test(q) ? '\n'+why+'\n…' : '';
+    const why=constraints(middle).next().value?.[0];
+    const context=why && !speculativeRequest(q) ? '\n'+why+'\n…' : '';
     question=clip(q,qMax-tail-context.length)+context+q.slice(-tail);
   }
   if (a.length<=aMax) return {question,answer:a};
@@ -105,8 +106,7 @@ function extract(t,{question:qMax,answer:aMax}) {
 }
 
 function priorFor(t,note) {
-  if (!t || t.index?.sensitive || t.pending || t.aborted!==false || skipRecording(t.question)
-    || unsafe.test(t.question) || unsafe.test(t.answer)) return;
+  if (!t || t.pending || t.aborted!==false || unsafeTurn(t) || skipRecording(t.question)) return;
   const prior=note ? {question:note.question,action:note.action,outcome:note.outcome,remaining:note.remaining}
     : {question:historyQuestion(t),outcome:t.answer};
   if (unsafe.test(JSON.stringify(prior))) return;
@@ -169,8 +169,7 @@ export function refinementPlan(turns,index,start,grouping) {
   const limits={question:Math.min(800,Math.floor(6000/rounds.length)),
     answer:Math.min(2600,Math.floor(18000/rounds.length))};
   const rows=subset.map((t,i)=>{
-    if (t.pending || t.aborted!==false || t.index?.sensitive || skipRecording(t.question) ||
-        unsafe.test(t.question) || unsafe.test(t.answer))
+    if (t.pending || t.aborted!==false || unsafeTurn(t) || skipRecording(t.question))
       throw Error('包含未完成或受保护的轮次，已保留原摘要。');
     const row={round:rounds[i],...extract(t,limits)};
     if (!row.answer || unsafe.test(JSON.stringify(row))) throw Error('没有可安全提炼的摘录。');
@@ -183,12 +182,15 @@ export async function commitRefinement(id,turns,source,index,job) {
   const plan=refinementPlan(turns,index,job.start,job.grouping);
   const {rounds,signature,payload,slots}=plan;
   const result=job.notes?.[0];
-  const proof=typeof result?.evidence==='string' && payload.turns.findLast(t=>compact(t.answer).includes(compact(result.evidence)));
-  if (plan.digest!==job.digest || !Array.isArray(job.notes) || job.notes.length!==1 || !proof ||
-      result?.continues!==false || !states.includes(result.state) || ['已中断','进行中'].includes(result.state) ||
-      titleIssue(result.question,rounds.map(n=>scopedTurn(turns[n-1],slots?.[n]))) ||
-      (result.state==='已验证' && proof!==payload.turns.at(-1)))
-    throw Error('未能核对整条摘要。');
+  if (plan.digest!==job.digest) throw Error('摘要资料已变化。');
+  if (!Array.isArray(job.notes) || job.notes.length!==1 || result?.continues!==false ||
+      !states.includes(result.state) || ['已中断','进行中'].includes(result.state))
+    throw rejection('invalid_fields','未能核对整条摘要。');
+  const proof=payload.turns.findLast(t=>containsQuote(t.answer,result.evidence));
+  if (!proof || (result.state==='已验证' && proof!==payload.turns.at(-1)))
+    throw rejection('evidence_mismatch','未能核对整条摘要。');
+  if (titleIssue(result.question,rounds.map(n=>scopedTurn(turns[n-1],slots?.[n]))))
+    throw rejection('title_issue','未能核对整条摘要。');
   // Never concatenate excerpts to manufacture a continuous quote. The final
   // outcome and the earlier trade-off can be grounded in different answers.
   const start=payload.round;
@@ -197,22 +199,51 @@ export async function commitRefinement(id,turns,source,index,job) {
     (n.rounds ? n.rounds.includes(r) : r>=n.start && r<=n.end) && n.slots?.[r]===slots?.[r]));
   const end=rounds.at(-1);
   saved.push({start,end,...(slots && {slots}),...(end-start+1!==rounds.length && {rounds}),
-    question:note.question,...readSemantics(note),state:note.state,signature,
+    question:note.question,...validatedFields(note),state:note.state,signature,
     ...(note.rationale && {checkedReason:true})});
   await writeData(notesPath(id),saved);
 }
 const compact=s=>s.replace(/\s+/g,'');
+// Match a contiguous quote in one source only. Preserve numbers, technical
+// punctuation and operators (e.g. C++, ||, !=); never fold arbitrary Unicode.
+const punctuation={'。':'.','【':'[','】':']','“':'"','”':'"','‘':"'",'’':"'"};
+function quoteText(s) {
+  return s.replace(/[！-／：-＠［-｀｛-～]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xfee0))
+    .replace(/[。【】“”‘’]/g,c=>punctuation[c])
+    .replace(/(\*\*|__)(?=\S)([^\n]*?\S)\1/g,'$2')
+    .replace(/\x60|(?<!\|)\|(?!\|)|\s/g,'').toLowerCase();
+}
+function containsQuote(source,quote,min=3) {
+  if (typeof source!=='string' || typeof quote!=='string' || quote.length>90) return false;
+  const needle=quoteText(quote);
+  if (needle.length<min || !/[\p{L}\p{N}]/u.test(needle)) return false;
+  // Keep literal matches too: a quote can start or end inside bold text.
+  // Never bridge paragraph breaks, clipped passages or adjacent table rows.
+  const literal=compact(quote);
+  return source.split(/\n\s*\n|\n…\n|\n(?=[ \t]*\|)|(?<=\|)\n/u)
+    .some(block=>compact(block).includes(literal) || quoteText(block).includes(needle));
+}
 const retest=/^(?:在.{1,14}?(?:上|端)|仅|已|对.{1,16}进行|重新|再次)*(?:复测|验证|测试|回归|重测)/;
 const progress=/^(?:本次|已经|已)?(?:完成|处理|修复|更新|解决|测试通过|发布|上线)(?:了|该|本次|这个|问题|功能|代码|任务|工作|修复|修改|优化|更新|改动|测试|版本|[。！!.\s])*$/;
 // Keep the quote transient. A real change and a reason must both appear in
 // this turn, never just in the example, the prior note or the model output.
 function supportedChange(r,quote,text,action) {
-  if (typeof text!=='string' || typeof quote!=='string' || quote.length>90 || compact(quote).length<4 ||
-      ![r.question,r.answer].some(s=>s && compact(s).includes(compact(quote)))) return false;
+  if (typeof text!=='string' || ![r.question,r.answer].some(s=>containsQuote(s,quote,4))) return false;
   return confirmedChange(r.answer,r.question,quote,text,action);
 }
 export function checkReviewNote(r,note,evidenceRows=[r]) {
+  if (!note || note.round!==r.round || typeof note.outcome!=='string' || typeof note.action!=='string' ||
+      (note.remaining!==undefined && typeof note.remaining!=='string') ||
+      (!note.outcome.trim() && !note.remaining?.trim()))
+    throw rejection('invalid_fields','缺少可核对的结论或具体方法。');
   const {evidence,changeEvidence,...n}=reportNote(note,evidenceRows.map(row=>row.question));
+  if (n.question!==undefined && titleIssue(n.question,evidenceRows.filter(row=>typeof row.question==='string')))
+    throw rejection('title_issue','标题需改写。');
+  if (!containsQuote(r.answer,evidence)) throw rejection('evidence_mismatch','缺少可核对的结论或具体方法。');
+  if (tableRow(n.outcome)) throw rejection('table_outcome','结论请勿使用表格。');
+  if (n.action && (compact(n.action)===compact(n.outcome) || progress.test(n.action) ||
+      (!methodScore(n.action,true) && !retest.test(n.action))))
+    throw rejection('vague_action','缺少可核对的结论或具体方法。');
   // An unsupported rationale should not cost a retry or overwrite a sound result.
   if (n.evolution) {
     const change=evidenceRows.map(row=>supportedChange(row,changeEvidence,n.evolution,n.action)).find(Boolean);
@@ -223,11 +254,6 @@ export function checkReviewNote(r,note,evidenceRows=[r]) {
     const change=explicitChange(n.action,r.answer,r.question);
     if (change) n.evolution=change;
   }
-  if (n.round!==r.round || typeof evidence!=='string' || compact(evidence).length<3 || evidence.length>90 ||
-      !compact(r.answer).includes(compact(evidence)) || typeof n.outcome!=='string' || typeof n.action!=='string' ||
-      (!n.outcome.trim() && !n.remaining?.trim()) || (n.action && compact(n.action)===compact(n.outcome)) ||
-      tableRow(n.outcome) || progress.test(n.action) || (n.action && !methodScore(n.action,true) && !retest.test(n.action)))
-    throw Error('缺少可核对的结论或具体方法。');
   // A prior note provides context, not evidence of a new test (or its
   // absence). Keep the current result even if the model appended a recap.
   if (r.prior && n.outcome) {
@@ -256,15 +282,15 @@ export async function commitReview(id,turns,source,index,job) {
   // the requested IDs. Unknown, duplicate or reordered IDs are ambiguous.
   const expected=rows.flatMap(row=>row.issues?.map(p=>[row.round,p.part]) ?? [[row.round,0]]);
   let last=-1;
-  if (!Array.isArray(job.notes) || job.notes.length>expected.length) throw Error('返回的摘要顺序有误。');
+  if (!Array.isArray(job.notes) || job.notes.length>expected.length) throw rejection('invalid_fields','返回的摘要顺序有误。');
   const multipart=rows.some(row=>row.issues);
   for (const n of job.notes) {
     const pos=expected.findIndex(([round,part])=>n?.round===round && (multipart ? n.part===part : !n.part));
-    if (pos<=last) throw Error('返回的摘要顺序有误。');
+    if (pos<=last) throw rejection('invalid_fields','返回的摘要顺序有误。');
     last=pos;
   }
   const aligned=rows.map(row=>row.issues ? job.notes.filter(n=>n.round===row.round) :
     job.notes.find(n=>n.round===row.round));
   return saveRows(id,turns,source,rows,aligned,(row,note)=>
-    resolveReference(checkReviewNote(row,note),rows[0]?.catalogue || [],turns));
+    resolveReference(checkReviewNote(row,note),rows[0]?.catalogue || [],turns),job.rejections);
 }

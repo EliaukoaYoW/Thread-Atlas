@@ -1,11 +1,11 @@
+import { uncertainDecision, negatedDecision, comparisonText as normalized, decisionProse,
+  constraints, speculativeRequest } from './text-primitives.mjs';
+
 // A completed withdrawal is evidence of change, never evidence that the
 // withdrawn method is still in use. Keep uncertainty separate from polarity.
-const uncertain=/假如|如果|假设|举例|例如|比如|示例|建议|打算|计划|可能|猜测|预计|应该|希望|拟采用|准备|可以考虑|[?？]|\b(?:would|could|suggest|example|might|if)\b/i;
-const negated=/(?:没有|尚未|未能|并未|未|不曾|不会|不再|不)(?:采用|选择|使用|改用|改为|实施|启用|撤销|回滚|移除|放弃|撤掉)|(?:did not|not yet|never)\b/i;
 const retired=/撤掉|撤销|回滚|弃用|撤回|放弃|移除|删除|停用|不再(?:用|使用|承担|保留)|未采纳|不采用|未选|没选|discarded|reverted|removed/i;
 const adopted=/(?:采用|选用|选择|决定用|改用|改为|换成|切换到|引入|启用|使用|保留|新增|增加|添加|设置|已将|已把|改成|替换为|统一|分离|限制|移除|撤掉|关闭|合并|拆分|回滚|复用|停用|调整|恢复|\b(?:chose|adopted|switched to|implemented)\b)/i;
-const committed=s=>!!s && !uncertain.test(s) && !negated.test(s) && (adopted.test(s) || /(?:串行|并行)执行/.test(s)) && !/^(?:之前|原来|曾经|原先|原本|此前|最初)/.test(s);
-const normalized=s=>s.toLowerCase().replace(/[\s\p{P}\p{S}]/gu,'');
+const committed=s=>!!s && !uncertainDecision(s) && !negatedDecision(s) && (adopted.test(s) || /(?:串行|并行)执行/.test(s)) && !/^(?:之前|原来|曾经|原先|原本|此前|最初)/.test(s);
 function linked(a,b) {
   // Normalise the modifier only when comparing a restoration, not e.g.
   // "原文" and "文" in an unrelated change.
@@ -35,7 +35,7 @@ function sameMethod(method,action) {
   return linked(method,current);
 }
 export function choiceParts(text) {
-  if (!text || text.length>230 || uncertain.test(text)) return;
+  if (!text || text.length>230 || uncertainDecision(text)) return;
   const first=text.match(/^(?:为了|为避免|为防止|为确保|为保证|因为|由于)([^，,。]{3,80})[，,]\s*(.+)$/u);
   if (first && retired.test(first[2]) && /[，,](?:改用|改为|采用)/.test(first[2])) return;
   const tail=text.match(/^(.+?)[，,]\s*(?:是)?(?:为了|因为|以便|目的是|从而|这样可以|so that |in order to |(?=避免|防止|确保))(.{3,100})$/i);
@@ -48,7 +48,7 @@ export function choiceParts(text) {
 
 const polarity=s=>[...s.matchAll(/无法|不能|没有|尚未|不再|未|不|降低|减少|增加|提高|避免|防止|禁止|允许|\d+(?:\.\d+)?/g)].map(m=>m[0]).join('|');
 function grounded(reason,source) {
-  if (!source || uncertain.test(source)) return false;
+  if (!source || uncertainDecision(source)) return false;
   const simplify=s=>normalized(s).replace(/(?:从而|可以|能够|这样|更好地|为了|以便|因为|确保了|确实|插件|的|了)/g,'');
   const a=simplify(reason),b=simplify(source);
   if (a.length<3 || polarity(reason)!==polarity(source)) return false;
@@ -57,8 +57,9 @@ function grounded(reason,source) {
   return a.length>=7 && pairs.filter(p=>b.includes(p)).length>=pairs.length*.88 &&
     pairs.filter(p=>!b.includes(p)).length<=2 && [...a].every(c=>b.includes(c)) && linked(reason,source);
 }
-const evidenceLines=text=>(text||'').replace(/(?:\x60{3}|~{3})[\s\S]*?(?:\x60{3}|~{3}|$)|\[代码或日志\][\s\S]*?(?:\[\/代码或日志\]|$)|^[ \t]*[>|].*$/gm,'\n…\n')
-  .replace(/[*\x60]/g,'').split(/[。！!；\n]|(?<=[?？])(?![」”’）)\]])/u).map(s=>s.trim().replace(/^[-+]\s*/,'' )).filter(Boolean);
+const evidenceLines=text=>decisionProse(text||'')
+  .split(/[。！!；\n]|(?<=[?？])(?![」”’）)\]])/u).map(s=>s.trim().replace(/^[-+]\s*/,'' )).filter(Boolean);
+const exampleLabel=/(?:例如|举例|示例|比如)[：:]$/;
 const reasonLabel=/^(?:选择理由|采用理由|选择原因|这样做是为了|这样做是因为|目的(?:是|在于)|原因(?:在于|是)?|因为|为了|这样可以|以便|这样能|so that |because )[\s：:]*/i;
 // Only materialize a change the answer actually states. A switch does
 // not in itself prove the reason, or that a previous proposal was deployed.
@@ -66,7 +67,7 @@ export function explicitChange(action,answer,question='') {
   if (!action || !answer) return '';
   for (const line of evidenceLines(answer)) {
     const s=line.replace(/[「“][？?][」”]/g,'问号');
-    if (uncertain.test(s) || negated.test(s) || /^(?:待办|需要|预计|尝试|可|暂未|应|将|可选|下一步)|已取消(?:了)?(?:移除|删除|停用)|(?:不(?:会|必)|无需|不能|无法|未|无须|需要)(?:再)?(?:删除|移除|取消|停用|恢复)/.test(s) ||
+    if (uncertainDecision(s) || negatedDecision(s) || /^(?:待办|需要|预计|尝试|可|暂未|应|将|可选|下一步)|已取消(?:了)?(?:移除|删除|停用)|(?:不(?:会|必)|无需|不能|无法|未|无须|需要)(?:再)?(?:删除|移除|取消|停用|恢复)/.test(s) ||
         /(?:之前|此前|曾经|原来|没有|不能|请|是否|待|^无需|尚未|需先|并非|不要|未曾|不能再|并未|^若|^当)/.test(s) ||
         /[<>@/\\]|[a-z]+:|\d{7}/i.test(s)) continue;
     const change=s.match(/(?:^|[，,：:])\s*(?:现已|已经|已)?((?:移除|撤掉|取消|停用|删除|恢复)(?:了)?[^，,：:]{2,36})(?=[，,]|$)/)?.[1];
@@ -91,34 +92,34 @@ const words=new Intl.Segmenter('zh-CN',{granularity:'word'});
 function* reasons(answer,question) {
   const lines=evidenceLines(answer);
   for (const [i,s] of lines.entries()) {
-    if (s.length>240 || uncertain.test(s) || /(?:例如|举例|示例|比如)[：:]$/.test(lines[i-1]||'')) continue;
+    if (s.length>240 || uncertainDecision(s) || exampleLabel.test(lines[i-1]||'')) continue;
     const part=choiceParts(s);
     if (part) yield part;
     const method=mechanism(s);
     if (!method) continue;
     const next=lines[i+1]||'';
-    if (!uncertain.test(next) && reasonLabel.test(next) && !/测试通过|已发布|已部署/.test(next))
+    if (!uncertainDecision(next) && reasonLabel.test(next) && !/测试通过|已发布|已部署/.test(next))
       yield {method,reason:next.replace(reasonLabel,'')};
     const prev=lines[i-1]||'';
     // A preceding obstacle must name the specific thing being changed.
-    if (/改用|换成|改为|替换/.test(method) && linked(prev,method) && !uncertain.test(prev) &&
+    if (/改用|换成|改为|替换/.test(method) && linked(prev,method) && !uncertainDecision(prev) &&
         /阻塞|失败|过慢|超时|无法|丢失/.test(prev)) yield {method,reason:prev};
     if (retired.test(method) && !/改用|改为/.test(method)) {
       // A short retrospective can explain the old intent before the actual
       // reason for withdrawal. Never assign the original intent to the fix.
       const after=/^(?:原来|此前|之前|原先)/.test(next) && linked(method,next) ? lines[i+2]||'' : next;
-      if (/^(?:但|然而|因为|原因是)/.test(after) && !uncertain.test(after) &&
+      if (/^(?:但|然而|因为|原因是)/.test(after) && !uncertainDecision(after) &&
           /负担|违背|不符合|太慢|无法|成本过高|导致|丢失/.test(after))
         yield {method,reason:after.replace(/^(?:但对于.{1,12}，|但|然而|因为|原因是)/,'')};
     }
-    if (/^(?:因此|所以|为此|于是)/.test(s) && prev.length>=4 && !uncertain.test(prev) &&
+    if (/^(?:因此|所以|为此|于是)/.test(s) && prev.length>=4 && !uncertainDecision(prev) &&
         /无法|过高|延迟|太慢|失败|影响|耗时|丢失|阻塞|负担|限制|重复/.test(prev))
       yield {method,reason:prev};
   }
   // A parenthesized design constraint may be in the omitted middle of a
   // long request. Require both the object and the actual change in the reply.
-  for (const [,reason] of question.matchAll(/[（(]((?:保持|保留|避免|防止|确保)[^()（）\n。]{4,36})[）)]/g)) {
-    if (uncertain.test(reason) || /例如|比如|假设|建议|假如|如果|^[ \t]*>/m.test(question)) continue;
+  for (const [,reason] of constraints(question)) {
+    if (uncertainDecision(reason) || speculativeRequest(question)) continue;
     const target=reason.slice(2);
     const scope=[...words.segment(target)].filter(w=>w.isWordLike && w.segment.length>=2).map(w=>w.segment);
     const method=lines.find(s=>committed(s) && !retired.test(s) && (linked(s,target) ||
@@ -134,7 +135,7 @@ function* reasons(answer,question) {
 }
 
 export function supportedReason(action,reason,answer,question='') {
-  if (!action || typeof reason!=='string' || reason.length>110 || uncertain.test(reason) ||
+  if (!action || typeof reason!=='string' || reason.length>110 || uncertainDecision(reason) ||
       normalized(action).includes(normalized(reason))) return false;
   for (const fact of reasons(answer,question))
     if (sameMethod(fact.method,action) && grounded(reason,fact.reason)) return true;
@@ -160,7 +161,7 @@ export function comparedChange(answer,action,quote='') {
   for (let i=1;i<lines.length;i++) {
     const old=lines[i-1],now=lines[i];
     if (!/^(?:此前|之前|原来|过去)/.test(old) || !/^(?:现在|目前|现已)/.test(now) ||
-        old.length>55 || uncertain.test(old) || !committed(now) || retired.test(now)) continue;
+        old.length>55 || uncertainDecision(old) || !committed(now) || retired.test(now)) continue;
     if (quote && !normalized(old).includes(normalized(quote))) continue;
     const method=now.split(/[，,]/)[0];
     if (method.length>40 || !linked(method,action) || /[<>@/\\]|[a-z]+:|\d{7}/i.test(old+method)) continue;
@@ -171,10 +172,10 @@ export function comparedChange(answer,action,quote='') {
 }
 
 function changeAnchor(answer,text) {
-  if (!text || uncertain.test(text)) return false;
+  if (!text || uncertainDecision(text)) return false;
   const dropped=retired.test(text);
   return evidenceLines(answer).some((s,i,lines)=>{
-    if (uncertain.test(s) || /(?:例如|举例|示例|比如)[：:]$/.test(lines[i-1]||'') ||
+    if (uncertainDecision(s) || exampleLabel.test(lines[i-1]||'') ||
         /(?:没有|未曾|并未|尚未|未能|不会|不曾|未)(?:撤|回滚|放弃|移除|改|删除|停用)/.test(s)) return false;
     if (/(?:撤掉|撤回|撤销|回滚|移除)/.test(text) && /未选|不采用|未采纳|没选/.test(s)) return false;
     if (!retired.test(s) && !/改(?:用|为)|换(?:成|用)|替换|取代|instead|switched/i.test(s)) return false;
@@ -189,9 +190,9 @@ function changeAnchor(answer,text) {
 // Only describe evidenced substitutions. An unrelated change in the same
 // answer, or a plausible consequence of a switch, isn't proof of a trade-off.
 export function confirmedChange(answer,question,quote,text,action) {
-  if (!text || !quote || uncertain.test(quote) || uncertain.test(text) || quote.length>90 || normalized(quote).length<4) return '';
+  if (!text || !quote || uncertainDecision(quote) || uncertainDecision(text) || quote.length>90 || normalized(quote).length<4) return '';
   if (!changeAnchor(answer,text)) return comparedChange(answer,action,quote);
-  const sources=[answer,question].flatMap(evidenceLines).filter(s=>!uncertain.test(s));
+  const sources=[answer,question].flatMap(evidenceLines).filter(s=>!uncertainDecision(s));
   const proof=sources.find(s=>normalized(s).includes(normalized(quote)));
   if (!proof || !/因为|由于|导致|无法|不能|不到|不支持|不满足|不及时|太慢|慢很多|过高|过大|延迟|丢失|失效|影响|限制|失败|阻塞|排队|负担|违背|为了|避免|because|due to|caused|failed/i.test(quote)) return '';
   const problem=s=>s.replace(/搜不到|检索不到|延迟.{0,6}检索/g,'检索延迟');

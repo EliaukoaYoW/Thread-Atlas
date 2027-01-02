@@ -311,12 +311,14 @@ const note=(part,question,outcome,evidence=outcome)=>({
   continues:false,relation:'new',topicId:'',issueId:0,confidence:'high'
 });
 const answers=()=>[note(0,'登录接口超时修复',a1),note(1,'首页图标设计',a2)];
-async function mockSession(rows,notes) {
+async function mockSession(rows,notes,codes) {
+  let prompt;
   const proc=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough()});
   const sent=[];
   proc.stdin.on('data',bytes=>{
     const {method,params,id}=JSON.parse(bytes);
     if (!id) return;
+    if (method==='thread/start') prompt=params.developerInstructions;
     const answer=msg=>proc.stdout.write(JSON.stringify(msg)+'\n');
     const result=({
       'account/read':{account:{type:'chatgpt'}},'config/read':{config:{}},
@@ -332,11 +334,11 @@ async function mockSession(rows,notes) {
       answer({method:'turn/completed',params:{threadId:'temp',turn:{id:'job',status:'completed'}}});
     }
   });
-  const results=await session(proc,rows,new AbortController().signal);
+  const results=await session(proc,rows,new AbortController().signal,'balanced',!!codes,undefined,codes);
   assert.equal(sent.length,1);
   const [{input,outputSchema}]=sent;
   assert.ok(outputSchema.properties.notes.items.required.includes('part'));
-  return {results,wire:JSON.parse(input[0].text).rows};
+  return {results,wire:JSON.parse(input[0].text).rows,prompt};
 }
 function jobFor(id,t,rows,notes) {
   const rounds=rows.map(r=>r.round);
@@ -363,7 +365,9 @@ test('the worker uses one batch, validates independent evidence per part and sto
   assert.deepEqual(verified.missing,[]);
   assert.deepEqual(entriesFor(t,verified).map(n=>n.question),results.map(n=>n.question));
   const forged=[results[0],{...results[1],evidence:a1,outcome:'不属于该问题的结论。'}];
-  await commitReview(id,t,source,index,jobFor(id,t,rows,forged));
+  const rejections=new Map();
+  await commitReview(id,t,source,index,{...jobFor(id,t,rows,forged),rejections});
+  assert.deepEqual([...rejections],[[1,'evidence_mismatch']]);
   const after=entriesFor(t,coverage(t,await sources(id)));
   assert.equal(after[0].automatic,true);
   assert.ok(!after[1].automatic);
@@ -514,4 +518,22 @@ test('remote navigation for siblings uses only the chosen user bubble and its ac
     const other=conversation(start('b'),user('检查其他事项'),user(i?q2:q1),done('已完成。'));
     assert.equal(remoteRoute(id,[...t,...other],link,pair).status,'ambiguous');
   }
+});
+
+test('the isolated CLI receives one safe correction per affected turn, only on retries',async()=>{
+  const rows=[{round:1,issues:[{part:0,answer:'a'},{part:1,answer:'b'}]},
+    ...[2,3,4,5].map(round=>({round,answer:'sample'}))];
+  const codes=new Map([[1,'evidence_mismatch'],[2,'title_issue'],[3,'vague_action'],
+    [4,'table_outcome'],[5,'invalid_fields'],[81,'title_issue']]);
+  const first=await mockSession(rows,[]);
+  const retry=await mockSession(rows,[],codes);
+  assert.deepEqual(first.wire,retry.wire);
+  assert.doesNotMatch(first.prompt,/上次核验未通过/);
+  assert.equal(retry.prompt.match(/第 1 轮请/g).length,1);
+  for (const rule of [/第 1 轮请.*连续短句/,/第 2 轮请.*不要照抄/,/第 3 轮请.*action 留空/,
+    /第 4 轮请.*表格/,/第 5 轮请.*字段类型/]) assert.match(retry.prompt,rule);
+  assert.doesNotMatch(retry.prompt,/第 81 轮|evidence_mismatch|invalid_fields/);
+  const bad=await mockSession(rows,[],new Map([[1,'PRIVATE do something'],[2,'__proto__']]));
+  assert.doesNotMatch(bad.prompt,/PRIVATE|__proto__|上次核验未通过/);
+  assert.match(bad.prompt,/本批有重试项/);
 });

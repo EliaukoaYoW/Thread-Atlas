@@ -2,18 +2,15 @@
 // These projections are rebuilt locally from its *visible* message boundaries.
 // No raw trace is persisted in a note or sent to the background model.
 import { fingerprint, fullTurn, readable, turnSignature } from './turn-data.mjs';
-import { unsafe, skipRecording, tableRow, joinFacts } from './semantics.mjs';
+import { joinFacts } from './semantics.mjs';
+import { protectedText, redactCaption, replaceFences, withoutHistoryCode,
+  fenceLine, tableRow, uncertainClaim } from './text-primitives.mjs';
 
 const compact=s=>s.normalize('NFKC').toLowerCase().replace(/[\s\p{P}]/gu,'');
 const preview=(s,n=92)=>s.length<=n ? Buffer.from(s).toString() : Array.from(s.slice(0,n*2)).slice(0,n-1).join('').trimEnd()+'…';
-const confidential=/(?:secret|access[_-]?key|authorization|cookie|pwd|credential|密钥)\s*[:=]|(?:gh[pousr]_|github_pat_|AKIA)[\w-]{10,}|-----BEGIN |data:image/i;
-const protectedText=s=>unsafe.test(s) || skipRecording(s) || confidential.test(s);
 function caption(raw) {
-  return readable(raw).replace(/(?:\x60{3}|~~~)[\s\S]*?(?:\x60{3}|~~~|$)/g,' ')
-    .replace(/!?\[([^\]\n]*)\]\([^\n)]*\)/g,'$1')
-    .replace(/(?:https?|file):\/\/[^\s)）]+|(?:[A-Za-z]:[\\/]|~?\/(?:Users|home|private|var|tmp|root|opt|etc|mnt|srv|usr|Volumes|workspaces)\/)[^\s)）]+/gi,'[路径]')
-    .replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi,'[邮箱]')
-    .replace(/^\s*[-*+#]+\s+|[*\x60]/g,'').replace(/\s+/g,' ').trim();
+  const text=replaceFences(readable(raw),' ').replace(/!?\[([^\]\n]*)\]\([^\n)]*\)/g,'$1');
+  return redactCaption(text).replace(/^\s*[-*+#]+\s+|[*\x60]/g,'').replace(/\s+/g,' ').trim();
 }
 
 // Only expose prose, never arbitrary cells, command output or stack frames.
@@ -21,7 +18,7 @@ function caption(raw) {
 export function historyProse(raw) {
   if (!raw || protectedText(raw)) return '';
   // Compacted previews can resume halfway through a code block.
-  const text=readable(raw.split('\n…\n',1)[0]).replace(/(\x60{3,}|~{3,})[\s\S]*?(?:\1|$)/g,'\n');
+  const text=withoutHistoryCode(readable(raw.split('\n…\n',1)[0]));
   if (protectedText(text)) return '';
   const result=[];
   for (const line of text.split('\n')) {
@@ -36,7 +33,7 @@ export function historyProse(raw) {
 }
 
 const achieved=/(?:已(?:经)?(?:成功|全部|正式|实际|完整|重新|分别|同步|直接|先|热)?(?:(?:把|将|为|在|给|用|从|按)[^，。！？\n]{1,32}?)?(?:完成|修好|修复|修正|实现|新增|补齐|补好|添加|接入|生成|导出|创建|更新|安装|部署|上线|发布|交付|备份|保存|同步|提交|推送|合并|迁移|恢复|移除|删除|撤销|回滚|写入|整理好|改好|改为|改成|解决|落地)|(?:修好|做好|做完|写好|修复|完成|解决|实现|生成|创建|更新|提交|导出|增加|交付|发布|添加|移除|回滚)了|(?:部署|发布|导出|更新|提交|修复|备份|迁移|安装|上传|推送)成功|(?:回归|验收|测试|验证|复测|用例|检查)(?:全部|均|已)?通过|\b(?:implemented|deployed|fixed|published|created|exported|completed|merged|tests? passed)\b)/i;
-const uncertain=/我(?:们)?会|(?:仍|还)在|接下来|下一步|后续|还要|等到|还在|将继续|(?:如果|一旦|确认|完成|验证|测试|复测|验收).{0,10}后(?:再|会|将|更新)|既有|原有版本|(?:显示|出现).{0,20}(?:状态|字样|提示|已完成)|(?:通过|完成|成功)(?:后|时|才|再)|(?:有待|待|等)(?:验证|测试|完成)|(?:收到|选择|点击).{0,12}(?:后|再)|如果|假设|例如|比如|示例|举例|假如|也许|可能|建议|应该|准备|计划|将要|将会|需要|预计|打算|正在|待确认|尚未|未能|并未|还没|没有|无法|并非|误报|上次|之前|此前|看起来|似乎|请确认|声称|模拟|演示|失败|未通过|未完成|是否|能否|[?？]|\b(?:would|could|may|might|not|if|example|plan|failed|will)\b/i;
+const uncertainReport=s=>uncertainClaim(s) || /我(?:们)?会|(?:仍|还)在|接下来|下一步|后续|还要|等到|还在|将继续|(?:如果|一旦|确认|完成|验证|测试|复测|验收).{0,10}后(?:再|会|将|更新)|既有|原有版本|(?:显示|出现).{0,20}(?:状态|字样|提示|已完成)|(?:通过|完成|成功)(?:后|时|才|再)|(?:有待|待|等)(?:验证|测试|完成)|(?:收到|选择|点击).{0,12}(?:后|再)|也许|将要|将会|需要|正在|待确认|尚未|未能|并未|还没|没有|无法|并非|误报|上次|之前|此前|看起来|似乎|请确认|声称|模拟|演示|失败|未通过|未完成|是否|能否|\b(?:may|not|plan|failed|will)\b/i.test(s);
 const chatter=/^(?:我(?:已经|已)?|已经|已)?(?:完成|处理|修复|改好|做完|更新|搞定|测试通过)(?:了|本轮|任务|工作|这一步|修改|修复|问题|功能|代码|测试)*[。.！!]*$/;
 
 // Extract short, affirmative reports only. Do not cut a qualification after
@@ -48,14 +45,14 @@ export function appendReport(t,raw) {
   const before=reports.length;
   let fence=false;
   for (const line of raw.split('\n')) {
-    if (/^\s*(?:\x60{3}|~~~)/.test(line)) { fence=!fence; continue; }
+    if (fenceLine.test(line)) { fence=!fence; continue; }
     if (fence || /^\s*(?:>|#{1,6} |:codex-|<|[“「"])/.test(line) || tableRow(line)) continue;
     for (const phrase of line.split(/(?<=[。！？!?；;])|(?<=\.)\s+/u)) {
       if (reports.length>=4) break;
       // A separate future action does not invalidate a completed one.
       // Keep any qualification ("，但还有…") attached to its claim.
       const text=caption(phrase.replace(/[，,]\s*(?=我(?:会|将)|接下来我|接着我|下一步我|现在开始).+$/u,''));
-      if (text.length<5 || text.length>140 || uncertain.test(text) || chatter.test(text) ||
+      if (text.length<5 || text.length>140 || uncertainReport(text) || chatter.test(text) ||
           !achieved.test(text) || protectedText(text) || text.includes('[路径]') && compact(text).length<8) continue;
       if (!reports.some(s=>compact(s)===compact(text))) reports.push(Buffer.from(text).toString());
     }
@@ -162,7 +159,7 @@ function distribute(groups,answer) {
   const replies=new Map(groups.map(g=>[g,[]]));
   let heading,code=false;
   for (const line of answer.split('\n')) {
-    if (/^\s*(?:\x60{3}|~~~)/.test(line)) { code=!code; continue; }
+    if (fenceLine.test(line)) { code=!code; continue; }
     if (code || /^\s*>/.test(line) || tableRow(line)) continue;
     if (/^\s*#{1,6}\s/.test(line)) { heading=owner(groups,line); continue; }
     for (const s of line.split(/(?<=[。！？；;])|(?<=\.)\s+/)) {
@@ -355,7 +352,7 @@ export function addTrace(entry,parts) {
     if (!last || part.turn.pending || part.turn.aborted) continue;
     if (entry.state==='已答复' && !entry.automatic && !entry.curated &&
         !['咨询','排查','选型'].includes(entry.kind) && achieved.test(part.turn.answer) &&
-        !uncertain.test(part.turn.answer)) entry.state='已处理';
+        !uncertainReport(part.turn.answer)) entry.state='已处理';
     // An unanswered sibling must not borrow the status or evidence of its
     // neighbour. A request to undo something does not prove it was undone.
     if (!part.turn.answer.trim() && !entry.curated && !entry.automatic) {

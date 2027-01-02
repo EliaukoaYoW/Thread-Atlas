@@ -6,6 +6,7 @@ import { fullTurn, historyQuestion } from './turn-data.mjs';
 import { issueKey } from './turn-data.mjs';
 import { evidenceKey } from './intents.mjs';
 import { titleIssue } from './title.mjs';
+import { rejection, rejectCode } from './diagnostics.mjs';
 
 const pathFor = id => join(data,id+'.backfill.json');
 export const accessPath=id=>join(data,id+'.topic-access.json');
@@ -87,50 +88,63 @@ export async function fill(id,turns,{batch,notes}) {
   return saveRows(id,turns,source,expected.rows,notes);
 }
 
+export function validatedFields(note) {
+  try { return readSemantics(note); }
+  catch (error) { throw rejection('invalid_fields',error.message); }
+}
+
 // Internal callers must bind rows to the current coverage before writing.
 // Background work never receives or creates a model-callable fill ticket.
-export async function saveRows(id,turns,source,rows,notes,reviewCheck) {
+export async function saveRows(id,turns,source,rows,notes,reviewCheck,rejections=new Map()) {
   if (!Array.isArray(notes) || notes.length !== rows.length)
-    throw new Error('每个返回的轮次都需一条摘要，请按原顺序补齐。');
+    throw rejection('invalid_fields','每个返回的轮次都需一条摘要，请按原顺序补齐。');
   function validate(row,note,target) {
-    const {round,continues,question,state} = note;
+    const {round,continues,question,state} = note || {};
     if (round !== row.round || typeof continues !== 'boolean' || (continues && !row.canLink))
-      throw new Error('轮次不在本批范围内，或无法关联上一轮。');
+      throw rejection('invalid_fields','轮次不在本批范围内，或无法关联上一轮。');
     const t = target || turns[round-1];
     const problem = titleIssue(question,continues ? [turns[round-2],t] : [t]);
-    if (problem) throw new Error('第 '+round+' 轮标题需改写。'+problem);
+    if (problem) throw rejection('title_issue','第 '+round+' 轮标题需改写。'+problem);
     if (!states.includes(state) || state==='进行中' || state==='已中断')
-      throw new Error('补齐的摘要状态无效。');
+      throw rejection('invalid_fields','补齐的摘要状态无效。');
     return {round,signature:turnSignature(t),previous:continues ? turnSignature(turns[round-2]) : null,
       ...(continues && reviewCheck && {reviewLink:true}),
       ...(reviewCheck && note.rationale && {checkedReason:true}),
       ...(reviewCheck && note.relation && {relation:note.relation}),
-      ...(reviewCheck && note.related && {related:note.related}),question,...readSemantics(note),state};
+      ...(reviewCheck && note.related && {related:note.related}),question,...validatedFields(note),state};
   }
   // An unsupported claim should not discard independent good summaries.
   // Explicit user batches keep their all-or-nothing contract.
+  function rejected(row,error) {
+    rejections.set(row.round,rejectCode(error?.rejectCode) || 'invalid_fields');
+  }
   const additions=[];
   for (const [i,row] of rows.entries()) {
     if (reviewCheck && row.issues) {
       const t=turns[row.round-1],parts=[];
       for (const issue of row.issues) {
         const n=notes[i]?.find(n=>n.part===issue.part);
-        if (!n || n.continues || n.round!==row.round) continue;
+        if (!n) continue;
+        if (n.continues || n.round!==row.round) { rejected(row); continue; }
         const input={round:row.round,canLink:false,question:issue.question,answer:issue.answer};
         try {
           const result=validate(input,reviewCheck(input,n),input);
           const {round,signature,previous,related,...fields}=result;
           parts.push({slot:issue.part,...fields});
-        } catch { /* An ungrounded sibling stays local. */ }
+        } catch (error) { rejected(row,error); }
       }
       if (parts.length) additions.push({round:row.round,signature:turnSignature(t),partsStamp:evidenceKey(t),parts});
     } else if (!reviewCheck) additions.push(validate(row,notes[i]));
     else if (notes[i]) {
       try { additions.push(validate(row,reviewCheck(row,notes[i]))); }
-      catch { /* This round remains local. */ }
+      catch (error) { rejected(row,error); }
     }
   }
-  if (!additions.length) throw Error('未找到可核对的摘要。');
+  if (!additions.length) {
+    // Omitted rows are not local rejections. Leave their reason to the scheduler.
+    if (reviewCheck && !rejections.size) return [];
+    throw rejection(rejections.values().next().value);
+  }
   const replaced = new Set(additions.map(n=>n.round));
   // A separate store keeps the original automatic and hand-curated files intact.
   const unchanged = source.filled.filter(n=>!replaced.has(n.round));

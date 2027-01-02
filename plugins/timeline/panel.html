@@ -140,7 +140,7 @@
   #topicBar:not([hidden])+#matches{margin-top:1px}
   @media(hover:hover){.briefRow:hover{background:var(--hover)}.briefRow:hover .topicName,#briefToggle:hover{color:var(--focus)}}
   @media(max-width:310px){.briefFact{grid-template-columns:3em minmax(0,1fr)}.briefRound{display:none}#sessionBrief{padding:0 9px}}
-  #entries{padding-top:3px}
+  #entries{position:relative;padding-top:3px}
   .node{position:relative;padding:0 0 13px 21px;--dot:var(--sub)}
   .node:has(.state.warn){--dot:var(--warn)}
   .node:has(.state.ok){--dot:color-mix(in srgb,var(--accent) 80%,var(--paper))}
@@ -738,20 +738,30 @@ function taskLabel(t) {
   if (t.state==='cancelling') return '正在取消…';
   return t.action==='refine'?'正在重新提炼…':'正在补齐…';
 }
+// Refine receipts can arrive without a snapshot revision. Track the actual
+// control, including when one card is temporarily detached by a filter.
+const refineViews=new WeakMap();
 function drawRefine(button) {
   const current=tasks.get('refine');
   const task=current?.start===Number(button.dataset.refineStart)?current:null;
   const busy=pendingTask(task),saved=task?.state==='saved',failed=task?.state==='failed';
   const disabled=reviewActive===false || reviewPaused;
-  button.disabled=!!(saved || task?.sending || (!task && pendingTask(current)));
+  const locked=!!(saved || task?.sending || (!task && pendingTask(current)));
+  const status=busy ? taskLabel(task)+'  取消' : saved ? '摘要已更新' :
+    disabled ? '开启后台模型' : failed ? '重试提炼' : '重新提炼';
+  const message=failed ? task.message || '未能核对新摘要，已保留原摘要。' : '';
+  const view=JSON.stringify([task?.state,locked,disabled,status,message]);
+  const label=button.querySelector('span');
+  if (refineViews.get(button)===view && label.textContent===status) return;
+  refineViews.set(button,view);
+  button.disabled=locked;
   button.classList.toggle('success',!!saved);
   button.classList.toggle('working',task?.state==='running');
   button.querySelector('use').setAttribute('href',saved?'#i-check':'#i-retry');
-  button.querySelector('span').textContent=busy ? taskLabel(task)+'  取消' : saved ? '摘要已更新' :
-    disabled ? '开启后台模型' : failed ? '重试提炼' : '重新提炼';
+  if (label.textContent!==status) label.textContent=status;
   button.title=busy?'取消本条提炼':disabled?'在时间线设置中开启后台模型':
     (button.dataset.local?'当前为本地归纳。':'')+'仅在后台深入提炼本条关联问答，使用当前账号额度';
-  button.nextElementSibling.textContent=failed ? task.message || '未能核对新摘要，已保留原摘要。' : '';
+  if (button.nextElementSibling.textContent!==message) button.nextElementSibling.textContent=message;
 }
 function refine(box,note) {
   if (note.state==='已中断') return;
@@ -1956,7 +1966,9 @@ function entry(note) {
   const card=el('div','card');
   card.append(btn);
   node.append(meta,card);
+  const item={row:node,setOpen};
   function setOpen(open,reveal=false) {
+    item.open=open;
     btn.setAttribute('aria-expanded',String(open));
     btn.title = (open?'收起':'展开')+(single?(note.trace?'本轮记录':'摘要操作'):note.evolution && note.history?'方案演进':note.history || note.trace?'逐轮记录':'轮次索引');
     if (!single) rounds.setAttribute('aria-expanded',String(open));
@@ -1979,7 +1991,7 @@ function entry(note) {
     setOpen(!expanded.has(start),true);
   });
   setOpen(expanded.has(start));
-  return {row:node,setOpen};
+  return item;
 }
 
 // Work only on text nodes. Neither search terms nor transcript snippets are HTML.
@@ -2009,7 +2021,7 @@ function highlight(row, terms) {
 // A bookmark follows the first visible topic. Screen coordinates alone drift
 // when earlier summaries change height or a follow-up joins the previous topic.
 const header = $('header'), jump = $('#jump'), main = $('main');
-const rowsByStart = new Map();
+const rowsByKey = new Map();
 let lastQuery = '', searchOrigin = null, targetRound = 0, unseen = false;
 const filter=$('#filter'), menu=$('#states'), matches=$('#matches'), removeState=$('#removeState');
 const previousResult=$('#prevResult'), nextResult=$('#nextResult'), returnBar=$('#returnBar');
@@ -2045,7 +2057,7 @@ function topicSummary(group) {
   return lead+(/[。！？…，；：]$/.test(lead) ? '' : /[.!?,;:]$/.test(lead) ? ' ' : '。')+second;
 }
 function openSource(note) {
-  const item=rowsByStart.get(cardKey(note));
+  const item=rowsByKey.get(cardKey(note));
   if (!item?.row.isConnected) return;
   showBack('返回概览');
   back.brief=true;
@@ -2239,7 +2251,7 @@ function selectRow(row) {
   if (!filtering()) return;
   const count=list.childElementCount;
   row?.classList.toggle('current',count>1);
-  if (row) row.setAttribute('aria-current','true');
+  if (row && !row.hasAttribute('aria-current')) row.setAttribute('aria-current','true');
   $('#resultLabel').textContent='匹配 '+count+' 个问题';
   $('#position').textContent=count>1 && row ? row.dataset.position+' / '+count : '';
 }
@@ -2290,26 +2302,46 @@ $('#dismissBack').onclick=e=>{
   if (e.detail===0) (rowAt(place.start)?.querySelector('.summary') || search).focus({preventScroll:true});
 };
 
-function bookmark() {
+function bookmark(pinned) {
   const y = header.getBoundingClientRect().bottom;
+  // If the first visible row grows above a selection, anchor the selected
+  // text instead. Ignore an old selection left offscreen after scrolling.
+  const anchor=pinned?.getBoundingClientRect();
+  if (anchor && anchor.bottom>y && anchor.top<innerHeight)
+    return {start:+pinned.dataset.start,offset:anchor.top,height:anchor.height,scroll:scrollY,pinned:true};
   const row = document.elementFromPoint(innerWidth/2,y+6)?.closest('.node') ||
     [...list.children].find(n => n.getBoundingClientRect().bottom > y);
   const rect=row?.getBoundingClientRect();
   return {start:Number(row?.dataset.start),offset:rect ? rect.top-y : 0,height:rect?.height,scroll:scrollY};
 }
 function rowAt(round) {
-  const saved = rowsByStart.get(round)?.row;
+  const saved = rowsByKey.get(round)?.row;
   if (saved?.isConnected) return saved;
-  return [...list.children].find(n=>includesRound(rowsByStart.get(+n.dataset.start)?.note,round));
+  return [...list.children].find(n=>includesRound(rowsByKey.get(+n.dataset.start)?.note,round));
 }
-function restore(place) {
+function restore(place,refresh=false) {
   if (!place) return;
   const row = rowAt(place.start);
-  if (!row || !place.scroll) return scrollToOffset(place.scroll);
-  const y = header.getBoundingClientRect().bottom;
-  const {top,height} = row.getBoundingClientRect();
-  const offset = height===place.height ? place.offset : Math.max(place.offset,Math.min(0,40-height));
-  scrollToOffset(scrollY+top-y-offset);
+  let target=place.scroll;
+  if (row && (place.scroll || place.pinned)) {
+    // A new-activity badge may resize the header. Selected text is anchored
+    // to the viewport rather than to the bottom edge of that header.
+    const y = place.pinned ? 0 : header.getBoundingClientRect().bottom;
+    const {top,height} = row.getBoundingClientRect();
+    const offset = height===place.height ? place.offset : Math.max(place.offset,Math.min(0,40-height));
+    target=scrollY+top-y-offset;
+  }
+  if (!refresh) return scrollToOffset(target);
+  // Refresh is not navigation. Preserve the current landing highlight and
+  // avoid interrupting a user jump or double-applying native anchoring.
+  if (scrollTimer || target===scrollY) return;
+  // Scroll offsets snap to device pixels, but wrapped lines have fractional
+  // heights. Keep only that subpixel remainder on the list, never accumulate
+  // it across batches or compensate for clamping at the ends of the page.
+  const top=target-(parseFloat(list.style.top) || 0);
+  window.scrollTo({top,behavior:'instant'});
+  const remainder=scrollY-top;
+  list.style.top=Math.abs(remainder)<1 ? remainder+'px' : '';
 }
 // Smooth motion is opt-in. Restoring a bookmark, filtering and background
 // updates must never animate. Read the preference on every user action.
@@ -2400,7 +2432,78 @@ function parseQuery(text) {
   return {round:match ? Number(match[1] || match[2]) : null,
     terms:[...new Set(rest.split(/\s+/).filter(Boolean))]};
 }
-function render() {
+// Keyed rows have independent fingerprints. A snapshot can change the content
+// (including locator keys), while queries and controls patch the existing row.
+// Store the exact JSON once per rendered card, never in a data attribute.
+// Compact mode is inherited from main. Expansion, search, refine receipts,
+// current and located styles have separate in-place updates: none should
+// invalidate a text node just because a button or a CSS class changed.
+function renderRow(note,q,terms,hit) {
+  const key=cardKey(note);
+  let item=rowsByKey.get(key);
+  if (!item) {
+    item=entry(note);
+    item.row.dataset.start=key;
+    item.row.dataset.end=note.end;
+    Object.assign(item,{note,content:JSON.stringify(note),query:'',hit:''});
+    rowsByKey.set(key,item);
+    // A refreshed summary can arrive during the landing highlight. Keep
+    // its original timeout, without restarting the animation on other rows.
+    if (locatedRow && +locatedRow.dataset.start===key) {
+      locatedRow=item.row;
+      locatedRow.classList.add('located');
+    }
+  } else {
+    // A merged card can inherit an open member. A detached search result
+    // may also have missed a refine receipt while it was filtered out.
+    if (item.open!==expanded.has(key)) item.setOpen(expanded.has(key));
+    if (!item.row.isConnected) {
+      const button=item.row.querySelector('.refine');
+      if (button) drawRefine(button);
+    }
+  }
+  const match=hit ? JSON.stringify(hit) : '';
+  if (item.hit!==match) {
+    const hint=item.row.querySelector('.historyMatch');
+    if (hint) {
+      hint.hidden=!hit;
+      hint.firstChild.textContent=hit?(hit[2] || '历史第 '+hit[0]+' 轮'):'';
+      hint.lastChild.textContent=hit?hit[1]:'';
+      if (hit && item.query===q) highlight(hint,terms);
+    }
+    item.hit=match;
+  }
+  if (item.query!==q) {
+    highlight(item.row,terms);
+    markRound(item.row,note);
+    item.query=q;
+  }
+  return item.row;
+}
+
+function patchList(rows,active,pinned) {
+  const keep=new Set(rows);
+  for (const row of [...list.children]) if (!keep.has(row)) row.remove();
+  // Inserting one new card leaves the cursor on the next retained sibling.
+  // In particular, never detach a selected row to reorder its neighbours.
+  let cursor=list.firstElementChild;
+  for (const [i,row] of rows.entries()) {
+    if (active && row.dataset.position!==String(i+1)) row.dataset.position=i+1;
+    if (row===pinned && row.parentNode===list && row!==cursor) {
+      const after=row.nextElementSibling;
+      while (cursor!==row) {
+        const next=cursor.nextElementSibling;
+        list.insertBefore(cursor,after);
+        cursor=next;
+      }
+    }
+    if (row===cursor) cursor=cursor.nextElementSibling;
+    else if (row.parentNode===list && list.moveBefore) list.moveBefore(row,cursor);
+    else list.insertBefore(row,cursor);
+  }
+}
+
+function render(pinned) {
   $('#clearSearch').hidden = !search.value;
   if (!snapshot) return;
   const q = search.value.trim().toLowerCase();
@@ -2442,9 +2545,12 @@ function render() {
   removeState.firstChild.textContent=filterBy;
   removeState.setAttribute('aria-label','清除'+filterBy+'筛选');
   const count = $('#count');
-  count.replaceChildren();
-  if (preview) count.append(el('span','example','示例 '));
-  count.append(el('span','roundCount',snapshot.total + ' 轮 '),el('span','',snapshot.entries.length + ' 个问题'));
+  const total=snapshot.total+' 轮 ', issues=snapshot.entries.length+' 个问题';
+  if (count.textContent!==(preview?'示例 ':'')+total+issues) {
+    count.replaceChildren();
+    if (preview) count.append(el('span','example','示例 '));
+    count.append(el('span','roundCount',total),el('span','',issues));
+  }
   feedback.textContent = visible.length ? '' : round !== null && (round < 1 || round > snapshot.total)
     ? '当前会话共 ' + snapshot.total + ' 轮，请检查轮次。'
     : filterBy && found.length ? '当前范围内没有「'+filterBy+'」的问题。'
@@ -2454,40 +2560,11 @@ function render() {
     reset.onclick=()=>{filterBy=topic='';clearSearch();};
     feedback.append(reset);
   }
-  // Keep detached rows for the current revision, including expanded indexes.
-  // Clearing a filter should not need another request for the same transcript.
-  const rows = visible.map(note => {
-    let item = rowsByStart.get(cardKey(note));
-    if (!item) {
-      const {row,setOpen} = entry(note);
-      row.dataset.start = cardKey(note);
-      row.dataset.end = note.end;
-      item = {row,note,setOpen,query:''};
-      rowsByStart.set(cardKey(note),item);
-    }
-    if (item.query !== q) {
-      const hint=item.row.querySelector('.historyMatch');
-      if (hint) {
-        const hit=historyHits.get(cardKey(note));
-        hint.hidden=!hit;
-        hint.firstChild.textContent=hit?(hit[2] || '历史第 '+hit[0]+' 轮'):'';
-        hint.lastChild.textContent=hit?hit[1]:'';
-      }
-      highlight(item.row,terms);
-      markRound(item.row,note);
-      item.query = q;
-    }
-    return item.row;
-  });
-  lastQuery = q;
-  lastState = filterBy;
-  lastTopic = topic;
-  const keep = new Set(rows);
-  for (const row of [...list.children]) if (!keep.has(row)) row.remove();
-  rows.forEach((row,i) => {
-    if (active) row.dataset.position=i+1;
-    if (list.children[i] !== row) list.insertBefore(row,list.children[i] || null);
-  });
+  const rows=visible.map(note=>renderRow(note,q,terms,historyHits.get(cardKey(note))));
+  lastQuery=q;
+  lastState=filterBy;
+  lastTopic=topic;
+  patchList(rows,active,pinned);
   selectRow(active ? rowAt(cursor) || rows[0] || null : null);
   updateJump();
 }
@@ -2618,12 +2695,12 @@ $('#density').addEventListener('click',() => {
   // navigation feedback and restore the open indexes on the way back.
   if (compact) {
     for (const start of expanded) folded.add(start);
-    for (const start of folded) rowsByStart.get(start)?.setOpen(false);
+    for (const start of folded) rowsByKey.get(start)?.setOpen(false);
     expanded.clear();
   } else {
     for (const start of folded) {
       expanded.add(start);
-      rowsByStart.get(start)?.setOpen(true);
+      rowsByKey.get(start)?.setOpen(true);
     }
     folded.clear();
   }
@@ -2636,7 +2713,7 @@ function goToEdge(top) {
   if (top) hideBack();
   else if (scrollY>4 && !back) {
     const start=bookmark().start;
-    if (start && start!==Number(list.firstElementChild?.dataset.start) && start!==Number(list.lastElementChild?.dataset.start)) showBack('返回第 '+(rowsByStart.get(start)?.note.start ?? start)+' 轮');
+    if (start && start!==Number(list.firstElementChild?.dataset.start) && start!==Number(list.lastElementChild?.dataset.start)) showBack('返回第 '+(rowsByKey.get(start)?.note.start ?? start)+' 轮');
   }
   const button = (top ? list.firstElementChild : list.lastElementChild)?.querySelector('.summary');
   if (button) navigateTo(button,top ? 'start' : 'end');
@@ -2648,13 +2725,17 @@ $('#progress').onclick=()=>goToEdge(false);
 function show(data,force=false) {
   if (data.navigation==='navigator' && !/Mac/i.test(navigator.platform)) data={...data,navigation:'search'};
   if (data.unchanged || (!force && snapshot && snapshot.revision === data.revision)) return;
-  const here = snapshot && bookmark();
+  const selection=snapshot && window.getSelection();
+  const anchor=selection && !selection.isCollapsed && selection.anchorNode;
+  const pinned=anchor && list.contains(anchor)
+    ? (anchor.nodeType===Node.ELEMENT_NODE ? anchor : anchor.parentElement)?.closest('.node') : null;
+  const here=snapshot && bookmark(pinned);
   const oldEnd = snapshot?.entries.at(-1);
   const newEnd = data.entries.at(-1);
   const endVisible = list.lastElementChild?.getBoundingClientRect().bottom <= innerHeight + 24;
   const reviewOnly=(data.review==='saved' || (data.grouping && snapshot?.grouping!==data.grouping)) &&
     snapshot?.total===data.total;
-  const follow = !reviewOnly && !force && !confirmingOpen && snapshot && endVisible && !filtering() && !back && !expanded.size &&
+  const follow = !pinned && !reviewOnly && !force && !confirmingOpen && snapshot && endVisible && !filtering() && !back && !expanded.size &&
     !document.activeElement.closest('input,textarea,footer,#hint,#sessionBrief');
   if (snapshot && (confirmingOpen || data.total < snapshot.total)) {
     // Catching up with the opening result and undoing turns are not new
@@ -2674,12 +2755,13 @@ function show(data,force=false) {
     }
   }
   const focused = document.activeElement?.closest('.node');
-  for (const [start,item] of rowsByStart) {
+  for (const [start,item] of rowsByKey) {
     const note = updated.get(start);
-    if (!note || snapshot?.navigation!==data.navigation || item.note.state === '进行中' || JSON.stringify(note) !== JSON.stringify(item.note)) {
+    if (!note || snapshot.navigation!==data.navigation || item.content!==JSON.stringify(note)) {
       if (lastResult && item.row.contains(lastResult)) lastResult=null;
-      rowsByStart.delete(start);
+      rowsByKey.delete(start);
       if (!note || item.note.links?.[0]?.key !== note.links?.[0]?.key) {
+        if (locatedRow===item.row) locatedRow=null;
         expanded.delete(start);
         folded.delete(start);
       }
@@ -2692,10 +2774,10 @@ function show(data,force=false) {
   indexBrief(data,updated);
   if (timer) schedulePoll();
   updateHint();
-  render();
+  render(pinned);
   if (firstContent && displayMode==='fullscreen') prepareLocator();
   if (follow) list.lastElementChild?.scrollIntoView({block:'end'});
-  else restore(here);
+  else restore(here,true);
   if (focused && !focused.isConnected) rowAt(+focused.dataset.start)?.querySelector('.summary').focus({preventScroll:true});
   updateJump();
 }

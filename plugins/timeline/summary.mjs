@@ -8,8 +8,10 @@ import { fullTurn, imageOnly, revisionOf, rangeSignature, turnSignature, request
 export { fingerprint, turnSignature } from './turn-data.mjs';
 import { focusNote, headline, inspectionTitle, titleIssue } from './title.mjs';
 
-import { classify, informationKind, reportNote, prose, tableRow, confirmedCause, failed, openIssue, unresolved, passed, conjecture, suggestion, resolveStatus, joinFacts,
-  measurements, finding, methodScore, reporting, unsafe } from './semantics.mjs';
+import { classify, informationKind, reportNote, confirmedCause, failed, openIssue, unresolved, passed, resolveStatus, joinFacts,
+  measurements, finding, methodScore, reporting } from './semantics.mjs';
+import { unsafe, unsafeTurn, prose, tableRow, replaceClosedCode, cellText, tableCells,
+  startsCondition, suggestion, conjecture, uncertainChange } from './text-primitives.mjs';
 
 export const states = ['已处理', '已验证', '仅建议', '待跟进', '已答复', '已中断', '进行中'];
 export const clip = (s, n) => s.length <= n ? s : s.slice(0, n - 1).trimEnd() + '…';
@@ -31,7 +33,7 @@ const parts = s => plain(prose(evidence(s))).split(/\n+|(?<=[。！？!?])(?![�
 // splitting the steps of a method (e.g. "记录条目，随后恢复偏移").
 function clauses(text) {
   // Don't break a hypothetical into a proposed condition and a fake result.
-  if (/^(?:如果|假如|若|假设|if\b)/i.test(text) || suggestion.test(text)) return [text];
+  if (startsCondition(text) || suggestion.test(text)) return [text];
   const rows = [];
   for (const part of text.split(/[；;]/u)) {
     let current = '';
@@ -57,9 +59,9 @@ const acceptance=/^(?:那|好[的啊]?[,， ]*)?(?:这个|方案)?就(?:这么�
 // Local fallback only recognizes explicit, bounded decision statements.
 // Never promote adjacent messages or an earlier benchmark to a causal claim.
 function localChange(t) {
-  if (t.index?.sensitive || unsafe.test(t.answer) || unsafe.test(t.question)) return '';
+  if (unsafeTurn(t)) return '';
   for (const line of parts(t.answer)) {
-    if (line.length>150 || /可能|比如|例如|建议|应该|计划|如果|假设|假如|并未|没有撤|[?？]/.test(line)) continue;
+    if (line.length>150 || uncertainChange(line)) continue;
     const decision=line.split(/[，,]\s*(?=(?:已)?(?:改用|改为|采用|换成|切换))/)[0];
     if (/^(?:因(?:为)?|由于).{3,60}[，,](?:已|最终)?(?:撤掉|撤回|撤销|弃用|放弃|未采纳|回滚).{2,30}/.test(decision) ||
         /^.{2,25}(?:因|导致|会导致).{3,55}[，,](?:故|因此|所以)?(?:已|最终)?(?:撤掉|撤回|撤销|弃用|放弃|未采纳|回滚)/.test(decision))
@@ -78,7 +80,7 @@ const trimLabel = s => s.replace(/^(?:结论|结果|验证结果|验证|剩余�
 const sentences=xs=>xs.reduce(joinFacts,'');
 const techNames=s=>s.replace(/(?:微软)?视窗(?:平台|系统|操作系统)/g,'Windows').replace(/\bGithub\b/g,'GitHub');
 function decisionFor(t,action,title='') {
-  if (!action || t.index?.sensitive || unsafe.test(t.answer) || unsafe.test(t.question)) return {};
+  if (!action || unsafeTurn(t)) return {};
   const removal=/移除|撤掉|撤除|回滚|弃用|放弃|取消/;
   const method=removal.test(action) && removal.test(title) ? action+' '+title : action;
   let rationale=recoveredReason(method,t.answer,t.question);
@@ -123,12 +125,12 @@ function directFacts(t) {
       return {question:headline([t]),kind:'咨询',state:'仅建议',action:'',outcome:principle};
   }
   let measured = '', answer = '', estimated = false;
-  const lines = evidence(t.answer.replace(/\x60\x60\x60[\s\S]*?\x60\x60\x60/g,''))
-    .split('\n').map(line=>line.replace(/[*\x60]/g,'').trim());
+  const lines = evidence(replaceClosedCode(t.answer,''))
+    .split('\n').map(cellText);
   for (const line of lines) {
     if (estimate.test(line)) { estimated = true; continue; }
     if (line.startsWith('|')) {
-      const cells = line.split('|').map(c=>c.trim()).filter(Boolean);
+      const cells = tableCells(line).filter(Boolean);
       if (/实测|实际/.test(line)) estimated = false;
       if (/估算|预计|预估|假设/.test(line)) estimated = true;
       if (estimated || measured || cells.length!==2 || !total.test(cells[0]) || !quantity.test(cells[1])) continue;
@@ -159,14 +161,12 @@ function reportAnswer(answer) {
     return clip(sentences([trimLabel(conclusion),limit || rows.find(s=>s!==conclusion)]),165);
   }
   const lines=evidence(answer).split('\n');
-  const cells=line=>line.trim().replace(/^\||\|$/g,'').split('|').map(s=>s.trim());
-  const header=lines.findIndex(line=>line.includes('|') && cells(line).every(s=>/^:?-{3,}:?$/.test(s)));
+  const header=lines.findIndex(line=>line.includes('|') && tableCells(line).every(s=>/^:?-{3,}:?$/.test(s)));
   if (header<1) return '';
-  const cell=s=>s.replace(/[*\x60]/g,'').trim();
-  const labels=cells(lines[header-1]).map(cell),facts=[];
+  const labels=tableCells(lines[header-1]).map(cellText),facts=[];
   if (labels.length<2 || labels.some(s=>!s)) return '';
   for (const line of lines.slice(header+1)) {
-    const values=cells(line).map(cell);
+    const values=tableCells(line).map(cellText);
     if (values.length!==labels.length || values.some(s=>!s)) break;
     const fact=values.map((s,i)=>labels[i]+'为'+s).join('，')+'。';
     if (sentences([...facts,fact]).length>165) break;

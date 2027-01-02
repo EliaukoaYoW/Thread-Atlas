@@ -1,4 +1,8 @@
 import { topicHint } from './overview.mjs';
+import { unsafe, tableRow, verificationProse, proposed, conjecture } from './text-primitives.mjs';
+
+export { unsafe, tableRow, conjecture };
+export { isBatchRequest, management, optedOut, skipRecording, suggestion, prose } from './text-primitives.mjs';
 
 export const joinFacts = (a,b) => a && b && a !== b ? a +
   (/[。！？；，：]$/.test(a) ? '' : /[.!?;]$/.test(a) ? ' ' : '。') + b : a || b || '';
@@ -20,7 +24,6 @@ export const semanticFields = {
 };
 export const stateGuide = '已验证须有明确验证结果。只有目标未完成、必要验收缺失或缺陷未解决且写明 remaining 时才用待跟进。刷新说明、平台边界和后续建议不算阻塞。单纯解释用已答复，未实施的提议用仅建议。';
 
-export const unsafe = /(?:sk-[\w-]{16,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|Bearer\s+\S{8,}|(?:密码|口令|api[_ -]?key|password|token)\s*[=:：]\s*\S+)/i;
 export function readSemantics(input) {
   const fields = {};
   for (const [key,spec] of Object.entries(semanticFields)) {
@@ -47,13 +50,10 @@ export function readSemantics(input) {
   return fields;
 }
 
-export const suggestion = /^(?:建议|推荐|可以(?:尝试|先|考虑|改用|换|采用)|可先|不妨|你可以|应该|计划|下一步|我会|打算|recommend\b|try\b)|(?:建议|推荐)(?:使用|采用|改|将|先|换)|\b(?:you could|you should|plan to)\b/i;
-const hypothetical = /^(?:如果|若|假如|例如|比如|假设|计划|预计|准备|考虑|待确认|尚未|还没|接下来|将(?:会|把|改|用|采|在)|打算|尚需|拟|下一步)|(?:拟采用|将会|可以考虑|可能是)|[?？]|\b(?:if|could|would|should|might)\b/i;
-const negative = /(?:并未|没有|没能|未能|未曾|尚未|不再|暂不|放弃|取消|撤销|未)(?:采用|执行|实施|应用|改用|修改|使用|启用|修复|部署|安装|合并|替换)|(?:已被|已经|已)?(?:撤回|弃用)|\b(?:reverted|not implemented|did not|not adopted)\b/i;
 export const failed = /未解决|未修复|未通过|未生效|没(?:能)?解决|仍然?(?:会?卡住|有|失败|无法|报错|异常|不行|存在|乱码|错位|崩溃|跳回|闪退|超时|丢失|无效|卡顿)|依旧|无效|(?:测试|验证|复测|检查|回归|用例|构建)失败|(?:没有|并未|未)(?:测试|检查|验证|复测|回归)?通过|\b(?:failed|failing|did not work|does not work)\b/i;
 export const openIssue = /未验证|未测试|未覆盖|未完成|未实施|未执行|未采用|未部署|待确认|待验证|待测试|仍然?需|尚未|还没有|无法确认|没能|未能|还需|未做(?:实测|验证)|没有(?:验证|测试|部署|执行)|(?:部署|上线|安装|发布)失败|已(?:撤销|撤回|放弃|弃用|回滚了)|\b(?:not (?:tested|fixed|verified|implemented)|blocked|untested|pending verification)\b/i;
 const passage = /(?:验证|复测|测试|检查|回归|构建|用例|桌面端|移动端|并发请求)(?:已|全部|均|都|已全部|均已|均已全部)?通过|(?:\d+\s*项?)(?:全数|全部|均)?通过|(?:测试|用例|复测|检查).{0,8}(?:全部|均已|均)通过|(?:已|，|,|^)通过\s*\d+\s*(?:项|个|组).{0,10}(?:测试|检查|用例)|未发现异常|未再复现|(?:复测|回归).{0,8}未再(?:卡住|报错|闪退|超时|崩溃)|\b(?:tests? pass(?:ed)?|verified|checks? pass(?:ed)?)\b/i;
-export const passed = s => passage.test(s) && !failed.test(s) && !hypothetical.test(s) && !suggestion.test(s) && !/(?:未|没有|尚未|不|not )verified|(?:未|没能|没有|尚未)通过|(?:预计|有望|若|如果).*通过/i.test(s);
+export const passed = s => passage.test(s) && !failed.test(s) && !proposed(s) && !/(?:未|没有|尚未|不|not )verified|(?:未|没能|没有|尚未)通过|(?:预计|有望|若|如果).*通过/i.test(s);
 export const unresolved = s => failed.test(s) || openIssue.test(s);
 
 // A boundary is relative to the user's goal. Keep limitations visible without
@@ -64,7 +64,7 @@ const defect=/未解决|未修复|未修好|待修复|待解决|仍(?:然)?(?:�
 const evidencePass=/实测.{0,25}(?:正常|成功|准确|可行)|复测.{0,15}正常|(?:校验|验证|跳转|定位|回归).{0,16}(?:成功|通过)|恢复正常|符合预期|verified successfully/i;
 const segments=s=>(s||'').split(/(?<=[。！？；;])|\n/u).map(x=>x.trim()).filter(Boolean);
 export function verifiedEvidence(text) {
-  const narrative=text.replace(/(?:\x60{3}|~{3})[\s\S]*?(?:\x60{3}|~{3}|$)|\[代码或日志\][\s\S]*?(?:\[\/代码或日志\]|$)|^\s*>.*$/gm,'');
+  const narrative=verificationProse(text);
   // Recognize an explicit pass total only in a named test-results table.
   if (!failed.test(narrative) && /(?:验证|测试|回归)结果/.test(narrative) &&
       /^\|\s*[^|\n]{0,20}(?:测试|用例|回归)\s*\|\s*([1-9]\d*)\s*\/\s*\1\s*\|\s*$/m.test(narrative) &&
@@ -162,7 +162,6 @@ export function resolveStatus(note,{question='',answer='',evidence='',stored=fal
   if (!n.outcome && !n.action && !n.remaining && n.caveat) {n.outcome=n.caveat;delete n.caveat;}
   return n;
 }
-export const conjecture = s => hypothetical.test(s) || suggestion.test(s) || negative.test(s);
 export const causeLine = /^(?:经(?:排查|确认)[，, ]*)?(?:(?:确认|定位到|已定位到|已确认)?(?:根因|原因)(?:是|为|在于|[：:])|root cause[: ])\s*/i;
 export const measurements = /\d\s*(?:%|毫秒|秒|分钟|小时|个|条|次|项|[kmgt]b|ms\b)/i;
 export const finding = /^(?:结论|结果|验证|最终|目前|现在|实测|本次)|未发现|没有发现|未见|已解决|恢复正常|无异常|失败|未复现|仍然|无法|不能|不支持|\b(?:result|passed|fixed)\b/i;
@@ -203,16 +202,6 @@ const execution = /已(?:经)?(?:在.{0,42}?(?:时|前|后|中|内)|采用|使�
 const delivery = /^(?:目前|现已|已(?:经)?|也已|同时|本次|现在|刚刚|成功|并|我|我们|插件|版本|代码|项目|\s)*(?:完成|更新|升级|安装|发布|部署|上线|打包|提交|编译|重启|运行|执行测试|通过|修复|实现|优化|处理|解决|修改了?代码|保存了?文件|修正了?问题)|^\b(?:updated|released|published|deployed|fixed|completed|ran tests)\b/i;
 const version = /(?:已|刚|刚刚)?(?:更新|升级|发布|安装|部署|构建|迭代|打包)(?:了|至|到|为)?.{0,24}\bv?\d+\.\d+|版本号|已发版|已上线/i;
 
-// Ignore table syntax before sentence splitting, including rows from a
-// bounded excerpt missing its leading pipe. Preserve inline shell pipelines.
-export const tableRow=line=>line.includes('|') && line.replace(/\x60[^\x60\n]*\x60|\\\||\|\|/g,'').includes('|');
-export const prose=text=>text.includes('|') ? text.split('\n').map(line=>{
-  if (!tableRow(line)) return line;
-  // A clipped transcript may run two lines together. Keep only complete
-  // prose sentences preceding the first cell, never the dangling fragment.
-  return line.slice(0,line.indexOf('|')).match(/^.*[。！？]/u)?.[0] || '';
-}).join('\n').trim() : text;
-
 // Score specificity within one attempt. A test count or a release can still
 // be a result, but neither supplies a reproducible method by itself.
 export function methodScore(s, explicit = false, informational = false) {
@@ -241,10 +230,3 @@ export function confirmedCause(s) {
   return causeLine.test(s) && !/可能|疑似|推测|猜测|暂未|尚未|不确定|待确认|[?？]/.test(s)
     ? s.replace(causeLine,'') : '';
 }
-
-// Never enqueue a request to manage the timeline itself. In particular, a
-// batch request must not create a new gap each time it completes.
-export const isBatchRequest = prompt => /^(?:请)?(?:用|使用)?对话时间线补齐本会话/.test(prompt.trim());
-export const management = prompt => /^(?:请)?(?:用|使用)?对话时间线(?:仅整理第|补齐本会话|整理本次会话)|^(?:请)?(?:打开|刷新|整理|补齐)(?:本次|当前|这个)?(?:会话的?)?(?:对话)?时间线/.test(prompt.trim());
-export const optedOut = prompt => /(?:请勿|不要|别|无需|不必|禁止)(?:把.{0,12})?(?:记录|记入|保存到时间线|生成摘要|写入时间线|总结本轮)|(?:本轮|这一轮|这轮)(?:请)?不记录|\b(?:do not|don't) (?:record|summarize|log)\b/i.test(prompt);
-export const skipRecording = prompt => optedOut(prompt) || management(prompt);

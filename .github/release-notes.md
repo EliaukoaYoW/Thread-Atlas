@@ -1,10 +1,10 @@
-## What's new in v0.34.4
+## What's new in v0.34.5
 
-- **Catch up in order.** Automatic summaries and manual backfill now process up to five eligible turns per batch, oldest first. Turns that need to wait no longer hold up the rest. Per-turn excerpt limits and verification rules stay the same.
-- **Read every step in a discussion.** When a turn still needs a summary, its history row shows a labeled local excerpt from that reply or a short version of the original question, when safe. The verified summary replaces the preview automatically.
-- **Shorter waits for manual backfill.** Batches run one at a time, with at least 15 seconds between manual batch starts. Work pauses while the chat is active and respects service rate limits. Settings show the updated schedule.
+- **Keep your place while summaries arrive.** The timeline updates only the cards that changed. On unchanged cards, selected text, expanded history and navigation feedback stay in place, even when earlier summaries get longer.
+- **Fewer false rejections.** Evidence checks now tolerate differences in Markdown formatting, spacing, letter case and common punctuation. Quotes still need to match a continuous passage from the same turn.
+- **More specific retries.** When a summary fails validation, the next attempt gets a correction for that turn. Local diagnostics store a reason code without the rejected text or raw model output.
 
-A small local diagnostic log helps distinguish waiting, failed and saved turns. It stores no conversation text or model output. See PRIVACY.md for details.
+The panel now builds from smaller source files into the same self-contained HTML resource. No extra installation steps or runtime dependencies are required.
 
 Use `thread-atlas.zip` for installation. The smaller `thread-atlas-linux-update.zip` is for the Linux in-panel updater only.
 
@@ -29,13 +29,13 @@ For manual installation on macOS, download **thread-atlas.zip** under Assets. Ch
 
 New installations use your ChatGPT allowance to summarize selected conversation excerpts. For local summaries only, use `sh Install.command --local-only`.
 
-## v0.34.4 更新内容
+## v0.34.5 更新内容
 
-- **按轮次顺序补齐。** 自动整理和手动补齐都从最早符合条件的轮次开始，每批最多 5 轮。暂时无法处理的轮次先跳过，后面的轮次可以继续整理。每轮摘录长度和核验标准保持不变。
-- **逐轮记录有内容可看。** 独立摘要尚未生成时，优先显示该轮回答的「本地摘录」，其次显示精简的「原提问」。无法安全摘录时会给出提示。模型摘要通过核验后自动替换预览。
-- **手动补齐减少等待。** 连续补齐时每批依次执行，两次启动至少间隔 15 秒。主对话执行期间仍会暂停，遇到服务限流会按要求等待。设置中可以查看各档调度时间。
+- **后台补齐时保留阅读位置。** 时间线只更新内容变动的卡片。即使上方摘要变长，未变卡片上的划词选区、展开的逐轮记录和定位提示也会保留。
+- **减少摘要误拒。** 核验原文时允许 Markdown 格式、空格、大小写和常见标点存在差异，仍要求引文来自同一轮的连续原文。
+- **重试时针对具体问题纠正。** 某轮摘要未通过核验时，下一次重试会收到该轮对应的纠正提示。本地诊断仅记录拒收原因码，不保存被拒内容或模型原始输出。
 
-本机新增精简的调度记录，用于区分等待、失败和保存等状态。记录不含问答正文或模型输出，详情见 PRIVACY.md。
+面板源码已按功能拆分，安装包仍使用单个自包含 HTML 文件，无需额外安装依赖。
 
 手动安装使用 `thread-atlas.zip`。较小的 `thread-atlas-linux-update.zip` 仅供 Linux 面板内更新使用。
 
